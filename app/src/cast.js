@@ -39,6 +39,10 @@ function ownAddress() {
     s.once('connect', () => { const a = plain(s.localAddress); s.destroy(); res(a); }); s.once('error', () => rej(new Error('Home Assistant antwortet nicht. Adresse und Netzwerk prüfen.')));
   });
 }
+// Adresse dieses PCs im Netz, wenn kein Home Assistant verbunden ist. UDP-connect sendet nichts, es wählt nur den Netzanschluss.
+function lanAddress() {
+  return new Promise((res, rej) => { const u = require('dgram').createSocket('udp4'); const no = () => { u.close(); rej(new Error('Dieser PC ist gerade mit keinem Netzwerk verbunden.')); }; u.once('error', no); u.connect(9, '192.0.2.1', () => { const a = u.address().address; u.close(); res(a); }); });
+}
 const DEF = { speaker: null, audio: 1, fps: 30, height: 1080, kbit: 8000 };
 const options = (o) => {
   const c = { ...DEF, ...store.settings().cast }; if (!o) return c; const ok = { audio: [0, 1, 2], fps: [15, 30, 60], height: [720, 1080, 1440, 2160], kbit: [3000, 8000, 16000, 30000] };
@@ -59,17 +63,21 @@ async function talk(target, msg) {
 
 async function monitors() { const r = await A.openLocal(store.settings().serverPort); r.sock.destroy(); return r.info.monitors || []; }
 
-// target = null: dieser PC
-async function start({ displays, monitor, title, target = null }) {
-  if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
-  const port = target ? target.port : store.settings().serverPort;
-  let t; const { speaker, ...opts } = options(); let box = null; let note = '';
-  if (speaker && features.on('sonos')) { box = (await displaysNow()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
-  try { t = await talk(target, { op: 'start', count: displays.length, monitor: monitor || '', opts, ...(box ? { speaker: box.ip } : {}) }); } catch (e) {
+async function begin(target, port, msg) {
+  try { return await talk(target, msg); } catch (e) {
     if (e.code === 'closed' || e.code === 'protocol') throw new Error('Der Server auf dem PC ist zu alt für diese Funktion. Bitte dort aktualisieren.');
     if (e.code === 'ECONNREFUSED' && !target) throw new Error('Dafür muss die Freigabe unter „Dieser PC“ eingeschaltet sein.');
     throw new Error(target ? net.explain(e, { host: target.host, port, type: 'windows' }) : e.message);
   }
+}
+
+// target = null: dieser PC
+async function start({ displays, monitor, title, target = null }) {
+  if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
+  const port = target ? target.port : store.settings().serverPort;
+  const { speaker, ...opts } = options(); let box = null; let note = '';
+  if (speaker && features.on('sonos')) { box = (await displaysNow()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
+  const t = await begin(target, port, { op: 'start', count: displays.length, monitor: monitor || '', opts, ...(box ? { speaker: box.ip } : {}) });
   const revoke = (l) => talk(target, { op: 'stop', tickets: l }).catch(() => {});
   try {
     const host = LOOP.test(t.address) ? await ownAddress() : t.address;
@@ -83,6 +91,18 @@ async function start({ displays, monitor, title, target = null }) {
     return { failed: failed.length, note };
   } catch (e) { if (![...running.values()].some((x) => t.tickets.includes(x.ticket))) await revoke(t.audio ? [...t.tickets, t.audio] : t.tickets); throw e; }
 }
+// Link zum Öffnen in einem beliebigen Browser im Netz. Er gehört dem ersten Gerät, das ihn öffnet.
+const links = [];
+async function link({ monitor, target = null }) {
+  const port = target ? target.port : store.settings().serverPort; const { speaker, ...opts } = options();
+  const t = await begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts, link: true }); links.push({ target, ticket: t.tickets[0] });
+  try {
+    const host = !LOOP.test(t.address) ? t.address : state().configured ? await ownAddress().catch(lanAddress) : await lanAddress();
+    if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden. Bitte in der Verbindung seine IPv4-Adresse eintragen.');
+    return `http://${host}:${port}/cast/${t.tickets[0]}`;
+  } catch (e) { await stopLinks(); throw e; }
+}
+async function stopLinks() { const l = links.splice(0); await Promise.all(l.map((x) => talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {}))); return l.length; }
 async function stop(display) {
   const x = running.get(display); running.delete(display);
   // Zuerst am PC sperren: Das wirkt auch, wenn Home Assistant nicht antwortet
@@ -90,4 +110,4 @@ async function stop(display) {
   await api('stop', { displays: [display] });
 }
 const state = () => ({ url: store.settings().haUrl || '', options: options(), configured: !!(store.settings().haUrl && store.secret('haKey')) });
-module.exports = { state, configure, forget, displays: displaysNow, monitors, start, stop, status, options };
+module.exports = { state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };

@@ -19,6 +19,13 @@ function info(s) {
   if (!s || !s.mode) return ''; if (s.mode !== 'video') return `Einzelbilder ohne Ton: ${s.mode}`; if (!s.tv) return 'Video startet …';
   return `${s.tv.w}×${s.tv.h} · Fernseher ${s.tv.fps} Bilder/s${s.pc ? ` · PC ${s.pc.fps} (${s.pc.hw ? 'Hardware' : 'Software'})` : ''} · ${s.tv.delay} ms Puffer${s.tv.muted ? ' · Der Fernseher erlaubt keinen Ton' : ''}`;
 }
+// Link für einen beliebigen Browser im Netz kopieren
+export function linkRow(call, args) {
+  const b = el('button', {}, 'Link kopieren'); const x = el('button', { class: 'flat', hidden: true }, 'Kopierte Links beenden');
+  b.onclick = async () => { b.disabled = true; try { await call('tv-link', args()); x.hidden = false; toast('Link kopiert. Er gilt 15 Minuten und nur für das erste Gerät, das ihn öffnet.', 8000); } catch (e) { toast(e.message, 8000); } b.disabled = false; };
+  x.onclick = async () => { try { await call('tv-links-stop'); x.hidden = true; toast('Die kopierten Links gelten nicht mehr.'); } catch (e) { toast(e.message); } };
+  return el('div', { class: 'row wrap' }, b, x, el('span', { class: 'dim' }, 'Zum Ansehen im Browser eines anderen Geräts im Netz'));
+}
 export async function tvList(call, box, startArgs, got) {
   let timer = 0;
   const load = async () => {

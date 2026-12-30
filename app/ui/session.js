@@ -1,4 +1,4 @@
-import { tvList, soundSelect } from './tv.js';
+import { tvList, soundSelect, linkRow } from './tv.js';
 import RFB from './novnc/core/rfb.js';
 import { $, el, toast, size } from './dom.js';
 import { mapKey, macKeys, charKeysym } from './keymap.js';
@@ -126,6 +126,7 @@ $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => 
 async function tv() {
   if (!(await call('s-tv-state')).configured) { toast('Bitte zuerst im Hauptfenster unter „Fernseher“ Home Assistant verbinden.'); return; }
   const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
+  $('#tvlink').replaceChildren(linkRow((c, ...a) => call(`s-${c}`, ...a), () => ({ monitor })));
   try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o))); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
 }
 

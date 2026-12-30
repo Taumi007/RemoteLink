@@ -34,8 +34,9 @@ var castPage []byte
 var castJS []byte
 
 const (
-	ticketUnused = 2 * time.Minute // bis zur ersten Benutzung
-	ticketIdle   = 5 * time.Minute // Pause zwischen zwei Verbindungen (WLAN-Aussetzer, Neuladen)
+	ticketUnused = 2 * time.Minute  // bis zur ersten Benutzung
+	ticketLink   = 15 * time.Minute // dasselbe für einen von Hand weitergegebenen Link
+	ticketIdle   = 5 * time.Minute  // Pause zwischen zwei Verbindungen (WLAN-Aussetzer, Neuladen)
 	maxTickets   = 32
 
 	closeEnded  = 4000
@@ -197,6 +198,7 @@ func (s *Server) castControl(c *frameConn) error {
 		Tickets []string `json:"tickets"`
 		Opts    castOpts `json:"opts"`
 		Speaker string   `json:"speaker"` // Adresse eines Lautsprechers für den Ton
+		Link    bool     `json:"link"`    // Link zum Weitergeben von Hand: länger gültig bis zum ersten Öffnen
 	}
 	c.SetDeadline(time.Now().Add(15 * time.Second))
 	if err := c.readJSON(&m, 64<<10); err != nil {
@@ -207,6 +209,15 @@ func (s *Server) castControl(c *frameConn) error {
 		t, err := s.cast.create(m.Count, m.Monitor, m.Opts)
 		if err != nil {
 			return c.writeJSON(map[string]any{"ok": false, "error": err.Error()})
+		}
+		if m.Link {
+			s.cast.mu.Lock()
+			for _, k := range t {
+				if x := s.cast.m[k]; x != nil {
+					x.expires = time.Now().Add(ticketLink)
+				}
+			}
+			s.cast.mu.Unlock()
 		}
 		res := map[string]any{"ok": true, "tickets": t}
 		if m.Speaker != "" {
@@ -257,8 +268,10 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	}
 	// Nur unter der eigenen IP-Adresse ansprechbar: verhindert, dass fremde Webseiten über einen
 	// umgebogenen Namen (DNS-Rebinding) zugreifen.
+	// Lautsprecher schicken den Host-Kopf teils ohne Port oder gar nicht; ihr Ticket gilt ohnehin nur für ihre Adresse.
 	host, _, _ := net.SplitHostPort(req.Host)
-	if req.Method != "GET" && !(req.Method == "HEAD" && strings.HasPrefix(req.URL.Path, "/audio/")) || net.ParseIP(host) == nil {
+	audio := strings.HasPrefix(req.URL.Path, "/audio/")
+	if req.Method != "GET" && !(req.Method == "HEAD" && audio) || net.ParseIP(host) == nil && !audio {
 		httpReply(c, 403, "text/plain", nil)
 		return
 	}
@@ -266,7 +279,7 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	switch key := strings.TrimPrefix(p, "/cast/"); {
 	case p == "/cast.js":
 		httpReply(c, 200, "text/javascript", castJS)
-	case strings.HasPrefix(p, "/audio/"):
+	case audio:
 		s.audio(c, strings.TrimSuffix(strings.TrimPrefix(p, "/audio/"), ".mp3"), ip, req.Method == "HEAD")
 	case key == p || key == "":
 		httpReply(c, 404, "text/plain", nil)

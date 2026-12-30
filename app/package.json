@@ -1,6 +1,6 @@
 {
   "name": "remotelink",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Fernsteuerung für Windows-PCs und Macs im lokalen Netz",
   "main": "src/main.js",
   "scripts": {
