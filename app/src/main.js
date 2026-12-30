@@ -97,6 +97,7 @@ H('update-restart', async () => {
 T('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); H('tv-forget', () => cast.forget()); T('tv-displays', () => cast.displays()); T('tv-monitors', () => cast.monitors());
 T('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() => {}); return cast.start({ displays, monitor, title: require('os').hostname() }); }); T('tv-status', () => cast.status()); T('tv-options', (o) => cast.options(o)); T('tv-stop', (id) => cast.stop(id));
 T('open-home', () => { tray.hide(); showHome(); });
+H('tv-link', async ({ monitor }) => { await source.ensure().catch(() => {}); clipboard.writeText(await cast.link({ monitor })); }); H('tv-links-stop', () => cast.stopLinks());
 H('copy', (t) => clipboard.writeText(String(t)));
 
 S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask }; });
@@ -127,6 +128,7 @@ S('download', async ({ session: s, win }, files, ask) => {
 S('cancel-transfer', ({ session: s }, id) => s.transfers.cancel(id));
 S('reveal', ({ session: s }, id) => { const j = s.transfers.jobs.find((x) => x.id === id); if (j && j.result) shell.showItemInFolder(j.result); });
 S('s-tv-options', (_, o) => cast.options(o)); S('s-tv-status', () => cast.status()); S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
+S('s-tv-links-stop', () => cast.stopLinks()); S('s-tv-link', async ({ session: s }, { monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); clipboard.writeText(await cast.link({ monitor, target: s.target() })); });
 S('s-tv-start', ({ session: s }, { displays, monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); return cast.start({ displays, monitor, title: s.conn.name || s.conn.host, target: s.target() }); });
 S('home', () => showHome());
 ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) c.sock.write(Buffer.from(d)); });

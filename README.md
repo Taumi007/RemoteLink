@@ -52,6 +52,7 @@ Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert wer
 - Das Bild läuft direkt vom PC zum Fernseher, nicht über Home Assistant. Der Fernseher muss den PC auf Port 5980 (TCP) erreichen; bei getrennten Netzen braucht der Router dafür eine Regel.
 - Startet Home Assistant die Anzeige selbst, fragt der PC vorher nach. Das muss unter „Dieser PC“ mit „Fernseher dürfen anfragen“ eingeschaltet sein. Beim Mini-Server gibt es diese Möglichkeit nicht.
 - Bild und Ton kommen als H.264-Video. Ton, Auflösung, Bilder pro Sekunde und Qualität stellst du unter **Fernseher** ein.
+- **Link kopieren:** öffnet die Übertragung in einem beliebigen Browser im Netz, auch ohne Home Assistant. Der Link gilt 15 Minuten und nur für das erste Gerät, das ihn öffnet.
 - **Ton auf Sonos:** unter „Ton“ einen Lautsprecher wählen (die Integration muss das unterstützen). Der PC ist dabei stumm. Sonos puffert einige Sekunden, für Videos passt der Ton deshalb nicht zum Bild.
 - Unter dem Fernseher steht, wie viele Bilder pro Sekunde PC und Fernseher schaffen. Kommt einer dauerhaft nicht mit, wird das Bild automatisch auf 720p und dann 540p verkleinert.
 - Einfache Einzelbilder ohne Ton gibt es beim Mini-Server, bei „Alle Monitore“, bei gesperrtem PC und wenn dort niemand angemeldet oder RemoteLink nicht installiert ist (portable Version: nur solange sie läuft).

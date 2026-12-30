@@ -1,4 +1,4 @@
-import { $, el, toast } from './dom.js'; import { tvList, tvOptions, monitorSelect, soundSelect } from './tv.js';
+import { $, el, toast } from './dom.js'; import { tvList, tvOptions, monitorSelect, soundSelect, linkRow } from './tv.js';
 const { call, on } = window.api; let S; let editing = null;
 const KIND = { windows: 'Windows-PC', mac: 'Mac', vnc: 'VNC-Server' };
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
@@ -73,13 +73,13 @@ async function tvTab() {
   if (!s.configured) {
     const u = el('input', { required: true, value: s.url, placeholder: 'z. B. 192.168.1.10', spellcheck: false }); const k = el('input', { type: 'password', required: true, autocomplete: 'off' }); const go = el('button', { class: 'pri' }, 'Verbinden');
     const f = el('form', { class: 'box' }, el('h2', {}, 'Mit Home Assistant verbinden'), el('p', { class: 'dim' }, 'Die Integration „Restaurant Signage“ steuert die Fernseher. Den Schlüssel erzeugst du dort in den Einstellungen unter „RemoteLink“.'), el('label', { class: 'f' }, el('span', {}, 'Adresse von Home Assistant'), u), el('label', { class: 'f' }, el('span', {}, 'Schlüssel'), k), el('div', { class: 'row' }, go));
-    f.addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy(go, 'Wird geprüft …', () => call('tv-configure', { url: u.value.trim(), key: k.value })); await tvTab(); })(); }); b.replaceChildren(head, f); return;
+    f.addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy(go, 'Wird geprüft …', () => call('tv-configure', { url: u.value.trim(), key: k.value })); await tvTab(); })(); }); b.replaceChildren(head, f); const m = await monitorSelect(call); if (m) b.append(el('div', { class: 'box' }, el('h2', {}, 'Ohne Home Assistant'), el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), m), linkRow(call, () => ({ monitor: m.value })))); return;
   }
   const list = el('div', { class: 'list' }, el('div', { class: 'empty' }, 'Wird geladen …')); const src = el('div', { class: 'box' }); const sound = el('div', { class: 'grow' }); const save = (o) => call('tv-options', o);
   const off = el('button', { class: 'flat' }, 'Home Assistant trennen'); off.onclick = guard(async () => { await call('tv-forget'); await tvTab(); }); const rel = el('button', {}, 'Neu laden');
   b.replaceChildren(head, src, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Fernseher'), rel), list, el('p', { class: 'dim' }, 'Der Fernseher holt sich das Bild direkt von diesem PC. Es wird im eigenen Netz unverschlüsselt übertragen. Der Link gilt nur für diesen einen Fernseher.'), el('div', { class: 'row' }, off));
   const mon = await monitorSelect(call);
-  src.replaceChildren(mon ? el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), mon) : el('p', {}, 'Damit dieser PC gezeigt werden kann, muss die Freigabe unter „Dieser PC“ eingeschaltet und aktuell sein.'), el('div', { class: 'row wrap' }, sound, ...tvOptions(s.options, save)),
+  src.replaceChildren(mon ? el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), mon) : el('p', {}, 'Damit dieser PC gezeigt werden kann, muss die Freigabe unter „Dieser PC“ eingeschaltet und aktuell sein.'), mon ? linkRow(call, () => ({ monitor: mon.value })) : '', el('div', { class: 'row wrap' }, sound, ...tvOptions(s.options, save)),
     el('p', { class: 'dim' }, 'Diese Einstellungen gelten ab der nächsten Übertragung, auch von anderen PCs. Über Sonos kommt der Ton einige Sekunden später, für Videos passt er deshalb nicht zum Bild.'), el('p', { class: 'dim' }, 'Einen anderen PC zeigst du, indem du dich mit ihm verbindest und dort „Optionen“ → „Auf Fernseher zeigen“ wählst.'));
   let drawn = ''; const got = (r) => { const k = JSON.stringify(r.speakers); if (k !== drawn) { drawn = k; sound.replaceChildren(soundSelect(s.options, r.speakers, async (o) => { s.options = await save(o); })); } };
   const fail = (e) => list.replaceChildren(el('div', { class: 'empty bad' }, e.message)); const load = () => tvList(call, list, () => ({ monitor: mon ? mon.value : '' }), got).catch(fail); rel.onclick = load; await load();
