@@ -11,7 +11,8 @@ function explain(e, c) {
     case 'ENOTFOUND': case 'EAI_AGAIN': case 'EAI_NODATA': return `Der Name „${c.host}“ wurde im Netzwerk nicht gefunden. Schreibweise prüfen oder statt des Namens die IP-Adresse eintragen. Über VPN funktionieren Namen oft nicht.`;
     case 'ECONNREFUSED': return `Das Gerät ist erreichbar, aber auf Port ${p} antwortet nichts. Dort ist vermutlich ${srv} nicht eingeschaltet.`;
     case 'ETIMEDOUT': return `Keine Antwort von ${c.host}. Ist das Gerät eingeschaltet und wach? Bist du im selben Netz oder mit dem VPN verbunden? Auch eine Firewall kann Port ${p} blockieren.`;
-    case 'EHOSTUNREACH': case 'ENETUNREACH': case 'EHOSTDOWN': return `${c.host} ist von hier aus nicht erreichbar. Netzwerk bzw. VPN prüfen.`;
+    case 'EHOSTUNREACH': case 'ENETUNREACH': case 'EHOSTDOWN': if (process.platform === 'darwin') return `${c.host} ist von hier aus nicht erreichbar. Klappt ein Ping im Terminal trotzdem, sperrt macOS den Zugriff: Systemeinstellungen → Datenschutz & Sicherheit → Lokales Netzwerk, dort RemoteLink aus- und wieder einschalten und die App neu starten. Hilft das nicht, den Mac neu starten.`;
+      return `${c.host} ist von hier aus nicht erreichbar. Netzwerk bzw. VPN prüfen.`;
     case 'ECONNRESET': case 'closed': return 'Die Gegenstelle hat die Verbindung sofort beendet.';
     default: if (/SSL|TLS|EPROTO|wrong version/i.test(`${e && e.code} ${e && e.message}`)) return `Auf Port ${p} läuft ein anderes Programm, nicht RemoteLink.`;
       return (e && e.message) || 'Unbekannter Fehler';
