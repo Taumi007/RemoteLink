@@ -31,12 +31,12 @@ async function elevated(args) {
   if (r.code !== 0 || msg !== 'ok') throw new Error(msg || `Einrichtung fehlgeschlagen (Code ${r.code}).`);
 }
 
-async function install({ password, port, viewOnly }) {
+async function install({ password, port, viewOnly, allowAsk }) {
   if (typeof password !== 'string' || password.length < 8) throw new Error('Das Passwort muss mindestens 8 Zeichen haben.');
   const p = Number(port) || A.DEFAULT_PORT; if (p < 1024 || p > 65535) throw new Error('Der Port muss zwischen 1024 und 65535 liegen.');
   const salt = crypto.randomBytes(16); const key = await A.deriveKey(password, salt);
   const f = path.join(os.tmpdir(), `remotelink-${crypto.randomUUID()}.json`);
-  fs.writeFileSync(f, JSON.stringify({ salt: salt.toString('base64'), key: key.toString('base64'), port: p, viewOnly: !!viewOnly }), { mode: 0o600 });
+  fs.writeFileSync(f, JSON.stringify({ salt: salt.toString('base64'), key: key.toString('base64'), port: p, viewOnly: !!viewOnly, allowAsk: !!allowAsk }), { mode: 0o600 });
   try { await elevated(['install', f]); } finally { fs.rmSync(f, { force: true }); }
   store.setSettings({ serverPort: p });
 }

@@ -117,6 +117,15 @@ function peek(host, port) {
   });
 }
 
+// Eigenen PC ansprechen, nur um Tickets für Fernseher zu holen (geht nur über 127.0.0.1)
+async function openLocal(port) {
+  const sock = tls.connect({ host: '127.0.0.1', port: port || DEFAULT_PORT, rejectUnauthorized: false, minVersion: 'TLSv1.3' }); const f = new Framed(sock); sock.setTimeout(10000, () => sock.destroy());
+  try {
+    const h = await f.json(64 << 10); if (h.app !== 'remotelink') throw new RemoteError('protocol', 'Dort läuft kein RemoteLink-Server.');
+    f.writeJSON({ type: 'cast-local' }); const info = await f.json(1 << 20); if (!info.ok) throw new RemoteError('protocol', 'zu alt'); return { f, sock, info };
+  } catch (e) { sock.destroy(); throw e; }
+}
+
 class Control extends EventEmitter {
   static async connect(target) {
     const { f, sock, info } = await open(target, 'control');
@@ -187,4 +196,4 @@ class Files {
   close() { this.sock.destroy(); }
 }
 
-module.exports = { open, peek, Control, Files, RemoteError, deriveKey, DEFAULT_PORT };
+module.exports = { open, openLocal, peek, Control, Files, RemoteError, deriveKey, DEFAULT_PORT };

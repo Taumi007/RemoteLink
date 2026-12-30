@@ -39,7 +39,6 @@ var (
 	pSetWindowText    = user32.NewProc("SetWindowTextW")
 	pGetWindowText    = user32.NewProc("GetWindowTextW")
 	pMessageBox       = user32.NewProc("MessageBoxW")
-	pLoadCursor       = user32.NewProc("LoadCursorW")
 	pAdjustRect       = user32.NewProc("AdjustWindowRect")
 	pFillRect         = user32.NewProc("FillRect")
 	pDrawFocusRect    = user32.NewProc("DrawFocusRect")
@@ -150,7 +149,7 @@ func (w *setupWin) run() error {
 	}
 	normal, big := font(15, 400), font(21, 600)
 
-	cur, _, _ := pLoadCursor.Call(0, 32512)
+	cur, _, _ := pLoadCursorW.Call(0, 32512)
 	name, _ := windows.UTF16PtrFromString("RemoteLinkMini")
 	wc := wndClass{Proc: windows.NewCallback(w.proc), Cursor: cur, Back: w.back, Name: name}
 	wc.Size = uint32(unsafe.Sizeof(wc))

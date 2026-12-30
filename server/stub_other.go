@@ -49,7 +49,11 @@ type fake struct {
 	n    int
 }
 
-func newCapturer(m string) Capturer { f := &fake{}; f.Select(m); return f }
+func askUser(_, text string, _ time.Duration) bool {
+	log.Print(text)
+	return os.Getenv("ASK") == "ja"
+}
+func newCapturer(m string, _ bool) Capturer { f := &fake{}; f.Select(m); return f }
 func (f *fake) Select(m string) {
 	f.mon, f.w, f.h = m, 1280, 720
 	if m == "B" {

@@ -50,6 +50,8 @@ type screenSession struct {
 	monSet  bool
 	closed  bool
 	cursor  bool
+	// Zeiger ist schon im Bild: Ein Fernseher ohne Maus zeigt sonst keinen an
+	noCursor bool
 }
 
 func (s *screenSession) poke() {
@@ -59,7 +61,7 @@ func (s *screenSession) poke() {
 	}
 }
 
-func serveScreen(c *frameConn, monitor string, viewOnly bool) error {
+func serveScreen(c *frameConn, monitor string, viewOnly, drawCursor bool) error {
 	keepAwake(true)
 	defer keepAwake(false)
 	c.Write([]byte("RFB 003.008\n"))
@@ -75,7 +77,7 @@ func serveScreen(c *frameConn, monitor string, viewOnly bool) error {
 	if _, err := io.ReadFull(c.r, v[:1]); err != nil {
 		return err
 	}
-	cap := newCapturer(monitor)
+	cap := newCapturer(monitor, drawCursor)
 	defer cap.Close()
 	w, h, _, err := grabRetry(cap)
 	if err != nil {
@@ -89,7 +91,7 @@ func serveScreen(c *frameConn, monitor string, viewOnly bool) error {
 	binary.BigEndian.PutUint32(b[20:], uint32(len(name)))
 	c.Write(append(b, name...))
 
-	s := &screenSession{c: c, wake: make(chan struct{}, 1), quality: 6}
+	s := &screenSession{c: c, wake: make(chan struct{}, 1), quality: 6, noCursor: drawCursor}
 	in := newInput(cap)
 	defer in.ReleaseAll()
 	errc := make(chan error, 1)
@@ -144,7 +146,7 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 				if v >= -32 && v <= -23 {
 					s.quality = int(v) + 32
 				}
-				if v == -239 {
+				if v == -239 && !s.noCursor {
 					s.cursor = true
 				}
 			}

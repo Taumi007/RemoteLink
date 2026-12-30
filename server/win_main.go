@@ -31,6 +31,7 @@ const (
 var (
 	sasDLL       = windows.NewLazySystemDLL("sas.dll")
 	pSendSAS     = sasDLL.NewProc("SendSAS")
+	pSendMsg     = windows.NewLazySystemDLL("wtsapi32.dll").NewProc("WTSSendMessageW")
 	pLockWS      = user32.NewProc("LockWorkStation")
 	pImpersonate = advapi32.NewProc("ImpersonateLoggedOnUser")
 	asAgent      bool
@@ -216,6 +217,23 @@ func sendSAS() error {
 	}
 	defer windows.CloseHandle(h)
 	return windows.SetEvent(h)
+}
+
+// askUser zeigt eine Ja/Nein-Frage in der sichtbaren Sitzung; ohne Antwort gilt Nein.
+func askUser(title, text string, timeout time.Duration) bool {
+	t, err1 := windows.UTF16FromString(title)
+	m, err2 := windows.UTF16FromString(text)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	var resp uint32
+	// JA/NEIN, Fragezeichen, Vorgabe NEIN, im Vordergrund
+	ok, _, err := pSendMsg.Call(0, uintptr(windows.WTSGetActiveConsoleSessionId()), uintptr(unsafe.Pointer(&t[0])), uintptr((len(t)-1)*2),
+		uintptr(unsafe.Pointer(&m[0])), uintptr((len(m)-1)*2), 0x4|0x20|0x100|0x10000|0x40000, uintptr(timeout/time.Second), uintptr(unsafe.Pointer(&resp)), 1)
+	if ok == 0 {
+		log.Printf("Rückfrage: %v", err)
+	}
+	return ok != 0 && resp == 6
 }
 
 func lockWorkstation() { pLockWS.Call() }

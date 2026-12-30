@@ -1,4 +1,4 @@
-import { $, el, toast } from './dom.js';
+import { $, el, toast } from './dom.js'; import { tvList } from './tv.js';
 const { call, on } = window.api; let S; let editing = null;
 const KIND = { windows: 'Windows-PC', mac: 'Mac', vnc: 'VNC-Server' };
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
@@ -55,13 +55,29 @@ async function shareTab() {
   const state = s.running && s.answering ? ['ok', 'Freigabe ist eingeschaltet'] : s.installed ? ['bad', s.running ? 'Der Dienst läuft, antwortet aber noch nicht' : 'Freigabe ist eingerichtet, läuft aber nicht'] : ['dim', 'Freigabe ist ausgeschaltet'];
   kids.push(el('div', { class: 'box' }, el('div', { class: 'row' }, el('span', { class: `dot${s.answering ? ' on' : ''}` }), el('h2', { class: state[0] }, state[1])),
     el('p', {}, 'So erreicht man diesen PC:'), ...[{ address: s.name, name: 'Name im Heimnetz' }, ...s.addresses].map((a) => el('div', { class: 'row' }, el('b', { class: 'sel' }, a.address), el('span', { class: 'dim grow' }, a.name), el('button', { class: 'flat', onclick: () => { call('copy', a.address); toast('Kopiert.', 1500); } }, 'Kopieren')))));
-  const pw = el('input', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }); const pw2 = el('input', { type: 'password', autocomplete: 'new-password', required: true }); const port = el('input', { value: s.port, inputMode: 'numeric' }); const vo = el('input', { type: 'checkbox' }); const go = el('button', { class: 'pri' }, s.installed ? 'Neues Passwort übernehmen' : 'Freigabe einschalten');
+  const pw = el('input', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }); const pw2 = el('input', { type: 'password', autocomplete: 'new-password', required: true }); const port = el('input', { value: s.port, inputMode: 'numeric' }); const vo = el('input', { type: 'checkbox' }); const ask = el('input', { type: 'checkbox' }); const go = el('button', { class: 'pri' }, s.installed ? 'Neues Passwort übernehmen' : 'Freigabe einschalten');
   const act = (btn, t, fn, done) => guard(async () => { await busy(btn, t, fn); toast(done); setTimeout(() => shareTab().catch(() => {}), 1500); await shareTab(); });
-  const f = el('form', { class: 'box' }, el('h2', {}, s.installed ? 'Passwort ändern' : 'Einschalten'), el('p', { class: 'dim' }, 'Mit diesem Passwort kann man den PC im lokalen Netz oder über VPN voll bedienen, auch am Sperrbildschirm. Mindestens 8 Zeichen, am besten ein ganzer Satz.'), el('label', { class: 'f' }, el('span', {}, 'Passwort'), pw), el('label', { class: 'f' }, el('span', {}, 'Passwort wiederholen'), pw2), el('label', { class: 'f' }, el('span', {}, 'Port (nur bei Bedarf ändern)'), port), el('label', { class: 'c' }, vo, el('span', {}, 'Nur zuschauen erlauben (keine Maus, Tastatur und Dateien)')), el('div', { class: 'row' }, go));
-  f.addEventListener('submit', (e) => { e.preventDefault(); if (pw.value !== pw2.value) { toast('Die beiden Passwörter sind verschieden.'); return; } act(go, 'Wird eingerichtet …', () => call('share-install', { password: pw.value, port: port.value, viewOnly: vo.checked }), 'Fertig. Dieser PC ist jetzt freigegeben.')(); });
+  const f = el('form', { class: 'box' }, el('h2', {}, s.installed ? 'Passwort ändern' : 'Einschalten'), el('p', { class: 'dim' }, 'Mit diesem Passwort kann man den PC im lokalen Netz oder über VPN voll bedienen, auch am Sperrbildschirm. Mindestens 8 Zeichen, am besten ein ganzer Satz.'), el('label', { class: 'f' }, el('span', {}, 'Passwort'), pw), el('label', { class: 'f' }, el('span', {}, 'Passwort wiederholen'), pw2), el('label', { class: 'f' }, el('span', {}, 'Port (nur bei Bedarf ändern)'), port), el('label', { class: 'c' }, vo, el('span', {}, 'Nur zuschauen erlauben (keine Maus, Tastatur und Dateien)')), el('label', { class: 'c' }, ask, el('span', {}, 'Fernseher dürfen anfragen', el('br'), el('small', { class: 'dim' }, 'Startet Home Assistant die Anzeige, fragt dieser PC vorher nach. Ohne Haken wird das abgelehnt.'))), el('div', { class: 'row' }, go));
+  f.addEventListener('submit', (e) => { e.preventDefault(); if (pw.value !== pw2.value) { toast('Die beiden Passwörter sind verschieden.'); return; } act(go, 'Wird eingerichtet …', () => call('share-install', { password: pw.value, port: port.value, viewOnly: vo.checked, allowAsk: ask.checked }), 'Fertig. Dieser PC ist jetzt freigegeben.')(); });
   kids.push(f);
   if (s.installed) { const u = el('button', {}, 'Server aktualisieren / neu starten'); u.onclick = act(u, 'Läuft …', () => call('share-update'), 'Server läuft in der aktuellen Version.'); const r = el('button', { class: 'danger' }, 'Freigabe entfernen'); r.onclick = act(r, 'Läuft …', () => call('share-uninstall'), 'Erledigt.'); kids.push(el('div', { class: 'row' }, u, r)); }
   b.replaceChildren(...kids);
+}
+// --- Fernseher ---
+async function tvTab() {
+  const b = $('#tv'); const s = await call('tv-state'); const head = el('h1', {}, 'Auf Fernseher zeigen');
+  if (!s.configured) {
+    const u = el('input', { required: true, value: s.url, placeholder: 'z. B. 192.168.1.10', spellcheck: false }); const k = el('input', { type: 'password', required: true, autocomplete: 'off' }); const go = el('button', { class: 'pri' }, 'Verbinden');
+    const f = el('form', { class: 'box' }, el('h2', {}, 'Mit Home Assistant verbinden'), el('p', { class: 'dim' }, 'Die Integration „Restaurant Signage“ steuert die Fernseher. Den Schlüssel erzeugst du dort in den Einstellungen unter „RemoteLink“.'), el('label', { class: 'f' }, el('span', {}, 'Adresse von Home Assistant'), u), el('label', { class: 'f' }, el('span', {}, 'Schlüssel'), k), el('div', { class: 'row' }, go));
+    f.addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy(go, 'Wird geprüft …', () => call('tv-configure', { url: u.value.trim(), key: k.value })); await tvTab(); })(); }); b.replaceChildren(head, f); return;
+  }
+  const mon = el('select', { 'aria-label': 'Monitor' }); const list = el('div', { class: 'list' }, el('div', { class: 'empty' }, 'Wird geladen …')); const src = el('div', { class: 'box' });
+  const off = el('button', { class: 'flat' }, 'Home Assistant trennen'); off.onclick = guard(async () => { await call('tv-forget'); await tvTab(); }); const rel = el('button', {}, 'Neu laden');
+  b.replaceChildren(head, src, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Fernseher'), rel), list, el('p', { class: 'dim' }, 'Der Fernseher holt sich das Bild direkt von diesem PC. Es wird im eigenen Netz unverschlüsselt übertragen. Der Link gilt nur für diesen einen Fernseher.'), el('div', { class: 'row' }, off));
+  const ms = await call('tv-monitors').catch(() => null);
+  if (ms) { mon.append(...ms.map((m, i) => el('option', { value: m.id, selected: m.primary }, `Monitor ${i + 1} (${m.w}×${m.h})${m.primary ? ' – Hauptmonitor' : ''}`)), ...(ms.length > 1 ? [el('option', { value: '*' }, 'Alle Monitore')] : [])); src.append(el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), mon)); } else src.append(el('p', {}, 'Damit dieser PC gezeigt werden kann, muss die Freigabe unter „Dieser PC“ eingeschaltet und aktuell sein.'));
+  src.append(el('p', { class: 'dim' }, 'Einen anderen PC zeigst du, indem du dich mit ihm verbindest und dort „Optionen“ → „Auf Fernseher zeigen“ wählst.'));
+  const fail = (e) => list.replaceChildren(el('div', { class: 'empty bad' }, e.message)); const load = () => tvList(call, list, () => ({ monitor: mon.value })).catch(fail); rel.onclick = load; await load();
 }
 // --- Updates ---
 function drawUpdate(u) {
@@ -77,7 +93,7 @@ async function serverNote() {
 }
 $('#uchk').onclick = guard(() => busy($('#uchk'), 'Suche …', async () => drawUpdate(await call('update-check')))); $('#auto').onchange = guard(() => call('settings', { autoUpdate: $('#auto').checked }));
 call('update-state').then(drawUpdate); serverNote().catch(() => {});
-for (const n of document.querySelectorAll('nav button')) n.onclick = guard(async () => { for (const m of document.querySelectorAll('nav button')) if (m === n) m.setAttribute('aria-current', 'page'); else m.removeAttribute('aria-current'); for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== n.dataset.tab; if (n.dataset.tab === 'share') await shareTab(); });
+for (const n of document.querySelectorAll('nav button')) n.onclick = guard(async () => { for (const m of document.querySelectorAll('nav button')) if (m === n) m.setAttribute('aria-current', 'page'); else m.removeAttribute('aria-current'); for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== n.dataset.tab; if (n.dataset.tab === 'share') await shareTab(); if (n.dataset.tab === 'tv') await tvTab(); });
 $('#add').onclick = () => edit({ type: 'windows' }); $('#scan').onclick = guard(scan); $('#theme').onchange = guard(() => call('settings', { theme: $('#theme').value })); on('home', (ev, d) => { if (ev === 'update') drawUpdate(d); else refresh(); });
 let last = 0; window.addEventListener('focus', () => { if (Date.now() - last > 15000) { last = Date.now(); refresh(); } });
 refresh().then(scan).catch((e) => toast(e.message));

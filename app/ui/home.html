@@ -1,12 +1,13 @@
 <!doctype html><html lang="de"><head><meta charset="utf-8"><title>RemoteLink</title><link rel="stylesheet" href="style.css"></head>
 <body class="home"><nav><div class="brand">RemoteLink</div>
-<button data-tab="conns" aria-current="page">Verbindungen</button><button data-tab="share">Dieser PC</button><button data-tab="help">Einrichtungshilfe</button><button data-tab="opts">Einstellungen</button><div class="ver dim" id="ver"></div></nav>
+<button data-tab="conns" aria-current="page">Verbindungen</button><button data-tab="share">Dieser PC</button><button data-tab="tv">Fernseher</button><button data-tab="help">Einrichtungshilfe</button><button data-tab="opts">Einstellungen</button><div class="ver dim" id="ver"></div></nav>
 <main>
 <div id="upd" class="box note" role="status" hidden></div><div id="srvupd" class="box note" role="status" hidden></div>
 <section id="conns"><div class="row"><h1 class="grow">Verbindungen</h1><button id="add" class="pri">Neue Verbindung</button></div>
 <div class="list" id="list"></div>
 <div class="row"><h2 class="grow">Im Netzwerk gefunden</h2><button id="scan">Erneut suchen</button></div><div class="list" id="found"></div></section>
 <section id="share" hidden></section>
+<section id="tv" hidden></section>
 <section id="help" hidden><h1>Einrichtungshilfe</h1>
 <div class="box"><h2>Windows-PC fernsteuern</h2><ol><li>RemoteLink auch auf dem anderen PC installieren und öffnen.</li><li>Dort unter „Dieser PC“ ein Passwort festlegen und die Freigabe einschalten. Die Windows-Rückfrage bestätigen.</li><li>Hier erscheint der PC unter „Im Netzwerk gefunden“. Über VPN stattdessen die IP-Adresse eintragen, die dort angezeigt wird.</li></ol></div>
 <div class="box"><h2>Mac fernsteuern</h2><ol><li>Am Mac: Systemeinstellungen → Allgemein → Teilen.</li><li>„Bildschirmfreigabe“ einschalten und unter (i) deinen Benutzer erlauben.</li><li>Für Dateien und die Zwischenablage zusätzlich „Entfernte Anmeldung“ einschalten.</li><li>Hier mit Benutzername und Passwort des Mac verbinden. Der Benutzername ist der Kurzname, also der Name deines Benutzerordners.</li></ol><p class="dim">Ein eigener Server am Mac ist nicht nötig: Bild und Eingaben laufen über die Bildschirmfreigabe von Apple.</p></div>

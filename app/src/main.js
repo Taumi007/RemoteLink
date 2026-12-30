@@ -4,7 +4,7 @@ const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater');
+const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast');
 const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
@@ -99,6 +99,8 @@ H('update-restart', async () => {
   if (sessions.size) { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Offene Verbindungen werden getrennt.', detail: 'RemoteLink startet nach dem Update neu.', buttons: ['Jetzt installieren', 'Später'], defaultId: 0, cancelId: 1, noLink: true }); if (r.response !== 0) return; }
   updater.restart();
 });
+H('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); H('tv-forget', () => cast.forget()); H('tv-displays', () => cast.displays()); H('tv-monitors', () => cast.monitors());
+H('tv-start', ({ displays, monitor }) => cast.start({ displays, monitor, title: require('os').hostname() })); H('tv-stop', (id) => cast.stop(id));
 H('copy', (t) => clipboard.writeText(String(t)));
 
 S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: s.own || !!conn.ssh }; });
@@ -128,6 +130,8 @@ S('download', async ({ session: s, win }, files, ask) => {
 });
 S('cancel-transfer', ({ session: s }, id) => s.transfers.cancel(id));
 S('reveal', ({ session: s }, id) => { const j = s.transfers.jobs.find((x) => x.id === id); if (j && j.result) shell.showItemInFolder(j.result); });
+S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
+S('s-tv-start', ({ session: s }, { displays, monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); return cast.start({ displays, monitor, title: s.conn.name || s.conn.host, target: s.target() }); });
 S('home', () => showHome());
 ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) c.sock.write(Buffer.from(d)); });
 ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.win.webContents === e.sender) i.session.closeChan(id); });

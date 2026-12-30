@@ -36,6 +36,18 @@ In RemoteLink den Kurznamen des Benutzers verwenden, also den Namen des Benutzer
 2. Beim ersten Start blockiert macOS das Programm. Danach Systemeinstellungen → Datenschutz & Sicherheit → **Trotzdem öffnen**.
 3. Die Frage nach Zugriff auf das lokale Netzwerk erlauben.
 
+## Bildschirm auf einem Fernseher zeigen
+Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert werden (z. B. UniFi Display Cast). Die Integration muss RemoteLink unterstützen.
+
+1. In den Einstellungen von Restaurant Signage unter „RemoteLink“ einen Schlüssel erzeugen.
+2. In RemoteLink → **Fernseher** die Adresse von Home Assistant und den Schlüssel eintragen.
+3. Beim gewünschten Fernseher auf **Zeigen** klicken. Dieser PC muss dafür unter „Dieser PC“ freigegeben sein.
+
+- Einen anderen PC zeigen: mit ihm verbinden, dann Optionen → „Auf Fernseher zeigen“. Auch der Mini-Server kann das.
+- Das Bild läuft direkt vom PC zum Fernseher, nicht über Home Assistant. Der Fernseher muss den PC auf Port 5980 (TCP) erreichen; bei getrennten Netzen braucht der Router dafür eine Regel.
+- Startet Home Assistant die Anzeige selbst, fragt der PC vorher nach. Das muss unter „Dieser PC“ mit „Fernseher dürfen anfragen“ eingeschaltet sein. Beim Mini-Server gibt es diese Möglichkeit nicht.
+- Übertragen wird nur das Bild, kein Ton.
+
 ## Bedienung
 - Vollbild: Strg+Alt+Enter. Die Leiste erscheint, wenn die Maus den oberen Rand berührt.
 - Monitore: links in der Leiste auswählen, „+ Fenster“ öffnet einen weiteren.
@@ -46,11 +58,14 @@ In RemoteLink den Kurznamen des Benutzers verwenden, also den Namen des Benutzer
 ## Sicherheit
 - Zum eigenen Windows-Server ist alles verschlüsselt (TLS 1.3); beide Seiten müssen das Passwort kennen.
 - Der Server nimmt nur Verbindungen aus LAN und VPN an (Port 5980). Bitte trotzdem keinen Port im Router freigeben.
+- Fernseher bekommen einen zufälligen Link, der nur zum Zusehen dient, ungenutzt nach 2 Minuten verfällt und nur auf dem ersten Gerät funktioniert, das ihn öffnet. Das Bild zum Fernseher ist im eigenen Netz nicht verschlüsselt.
 - Bild und Tastatur zu Macs laufen über Apples Bildschirmfreigabe. Dabei ist nur die Anmeldung geschützt, nicht der Bildinhalt; unterwegs deshalb nur über VPN verwenden.
 
 ## Für Entwickler
 `server/` ist in Go, `app/` in Electron geschrieben.
 
     cd app && npm install && npm run dist:win
+
+Die Seite für Fernseher liegt in `server/cast/`; nach Änderungen an `cast.mjs` `node build/castpage.js` ausführen.
 
 Neue Version veröffentlichen: auf `main` pushen. GitHub baut, testet und veröffentlicht automatisch und zählt die letzte Stelle der Versionsnummer hoch. Für einen größeren Sprung vorher `version` in `app/package.json` erhöhen. Änderungen nur am README lösen nichts aus.

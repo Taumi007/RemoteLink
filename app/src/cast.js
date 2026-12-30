@@ -1,0 +1,79 @@
+'use strict';
+// Bildschirm auf einen Fernseher schicken. Home Assistant (Restaurant Signage) gibt nur den Startbefehl
+// weiter; das Bild holt sich der Fernseher direkt vom PC.
+const { net: enet } = require('electron'); const nodeNet = require('net');
+const A = require('./link'); const net = require('./net'); const store = require('./store');
+
+const running = new Map(); // Fernseher-ID -> { target, ticket }
+const plain = (a) => String(a || '').replace(/^::ffff:/, '');
+
+function base() {
+  const { haUrl } = store.settings(); if (!haUrl || !store.secret('haKey')) throw new Error('Bitte zuerst Home Assistant verbinden.');
+  return new URL(haUrl);
+}
+async function api(path, body, cfg = { url: base(), key: store.secret('haKey') }) {
+  let r;
+  try {
+    r = await enet.fetch(new URL(`/api/restaurant_signage/remotelink/${path}`, cfg.url).href, { method: body ? 'POST' : 'GET', headers: { 'X-RemoteLink-Key': cfg.key, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body), redirect: 'error', credentials: 'omit', cache: 'no-store', signal: AbortSignal.timeout(10000) });
+  } catch { throw new Error('Home Assistant antwortet nicht. Adresse und Netzwerk prüfen.'); }
+  if (r.status === 401 || r.status === 403) throw new Error('Home Assistant nimmt den Schlüssel nicht an. In den Signage-Einstellungen einen neuen erzeugen.');
+  if (r.status === 404) throw new Error('Diese Version von Restaurant Signage kennt RemoteLink noch nicht. Bitte dort aktualisieren.');
+  const j = await r.json().catch(() => null); if (!r.ok || !j) throw new Error((j && j.message) || `Home Assistant meldet einen Fehler (${r.status}).`); return j;
+}
+
+async function configure({ url, key }) {
+  let u; try { u = new URL(/^https?:\/\//i.test(url) ? url : `http://${url}`); } catch { throw new Error('Die Adresse ist ungültig.'); }
+  if (!/^https?:$/.test(u.protocol) || !u.hostname) throw new Error('Die Adresse ist ungültig.');
+  if (!u.port && u.protocol === 'http:' && !/^https?:\/\//i.test(url)) u.port = '8123';
+  const k = String(key || '').trim() || store.secret('haKey'); if (!k) throw new Error('Bitte den Schlüssel aus den Signage-Einstellungen eintragen.');
+  if (!store.canEncrypt()) throw new Error('Der Schlüssel kann auf diesem Gerät nicht sicher gespeichert werden.');
+  await api('displays', null, { url: u, key: k }); store.setSettings({ haUrl: u.origin }); store.setSecret('haKey', k);
+}
+function forget() { store.setSettings({ haUrl: '' }); store.setSecret('haKey', ''); }
+
+// Unter welcher Adresse ist dieser PC aus Sicht von Home Assistant erreichbar?
+function ownAddress() {
+  const u = base();
+  return new Promise((res, rej) => {
+    const s = nodeNet.connect({ host: u.hostname, port: Number(u.port) || (u.protocol === 'https:' ? 443 : 80), family: 4 }); s.setTimeout(5000, () => s.destroy(new Error('timeout')));
+    s.once('connect', () => { const a = plain(s.localAddress); s.destroy(); res(a); }); s.once('error', () => rej(new Error('Home Assistant antwortet nicht. Adresse und Netzwerk prüfen.')));
+  });
+}
+const LOOP = /^(127\.|::1$)/;
+async function talk(target, msg) {
+  const r = target ? await A.open(target, 'cast') : await A.openLocal(store.settings().serverPort);
+  try { r.f.writeJSON(msg); const a = await r.f.json(); if (!a.ok) throw new Error(a.error); return { ...a, address: plain(r.sock.remoteAddress) }; } finally { r.sock.destroy(); }
+}
+
+async function monitors() { const r = await A.openLocal(store.settings().serverPort); r.sock.destroy(); return r.info.monitors || []; }
+
+// target = null: dieser PC
+async function start({ displays, monitor, title, target = null }) {
+  if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
+  const port = target ? target.port : store.settings().serverPort;
+  let t;
+  try { t = await talk(target, { op: 'start', count: displays.length, monitor: monitor || '' }); } catch (e) {
+    if (e.code === 'closed' || e.code === 'protocol') throw new Error('Der Server auf dem PC ist zu alt für diese Funktion. Bitte dort aktualisieren.');
+    if (e.code === 'ECONNREFUSED' && !target) throw new Error('Dafür muss die Freigabe unter „Dieser PC“ eingeschaltet sein.');
+    throw new Error(target ? net.explain(e, { host: target.host, port, type: 'windows' }) : e.message);
+  }
+  const revoke = (l) => talk(target, { op: 'stop', tickets: l }).catch(() => {});
+  try {
+    const host = LOOP.test(t.address) ? await ownAddress() : t.address;
+    if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden. Bitte in der Verbindung seine IPv4-Adresse eintragen.');
+    const r = await api('cast', { title, casts: displays.map((d, i) => ({ display: d, url: `http://${host}:${port}/cast/${t.tickets[i]}` })) });
+    const failed = [];
+    displays.forEach((d, i) => { const x = (r.results || []).find((y) => y.display === d); if (x && x.delivered) { const old = running.get(d); if (old) talk(old.target, { op: 'stop', tickets: [old.ticket] }).catch(() => {}); running.set(d, { target, ticket: t.tickets[i] }); } else failed.push(t.tickets[i]); });
+    if (failed.length) await revoke(failed);
+    if (failed.length === displays.length) throw new Error('Der Fernseher ist gerade nicht erreichbar. Ist er eingeschaltet?');
+    return { failed: failed.length };
+  } catch (e) { if (![...running.values()].some((x) => t.tickets.includes(x.ticket))) await revoke(t.tickets); throw e; }
+}
+async function stop(display) {
+  const x = running.get(display); running.delete(display);
+  // Zuerst am PC sperren: Das wirkt auch, wenn Home Assistant nicht antwortet
+  if (x) await talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {});
+  await api('stop', { displays: [display] });
+}
+const state = () => ({ url: store.settings().haUrl || '', configured: !!(store.settings().haUrl && store.secret('haKey')) });
+module.exports = { state, configure, forget, displays: async () => (await api('displays')).displays, monitors, start, stop };

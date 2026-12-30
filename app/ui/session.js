@@ -1,3 +1,4 @@
+import { tvList } from './tv.js';
 import RFB from './novnc/core/rfb.js';
 import { $, el, toast, size } from './dom.js';
 import { mapKey, macKeys, charKeysym } from './keymap.js';
@@ -119,7 +120,13 @@ $('#keys').onclick = () => { const X = { ctrl: 0xffe3, alt: 0xffe9, win: 0xffeb,
   openMenu($('#keys'), isMac() ? [{ t: 'Cmd + Tab (App wechseln)', f: () => press(m.cmd, X.tab) }, { t: 'Cmd + Leertaste (Spotlight)', f: () => press(m.cmd, 0x20) }, { t: 'Cmd + Q (App beenden)', f: () => press(m.cmd, 0x71) }, { t: 'Cmd + Option + Esc (Sofort beenden)', f: () => press(m.cmd, m.option, X.esc) }, { t: 'Ctrl + ↑ (Mission Control)', f: () => press(X.ctrl, 0xff52) }]
     : [{ t: 'Strg + Alt + Entf', f: () => { if (I.own) call('sas').catch(fail); else { rfb?.sendCtrlAltDel(); rfb?.focus(); } } }, { t: 'Windows-Taste', f: () => press(X.win) }, { t: 'Alt + Tab', f: () => press(X.alt, X.tab) }, { t: 'Alt + F4', f: () => press(X.alt, 0xffc1) }, { t: 'Task-Manager (Strg + Umschalt + Esc)', f: () => press(X.ctrl, X.shift, X.esc) }, { t: 'Windows + D (Desktop)', f: () => press(X.win, 0x64) }, { t: 'Windows + L (Sperren)', f: () => press(X.win, 0x6c) }]); };
 $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => { opt({ quality: v }); if (rfb) rfb.qualityLevel = v; }; const cross = (I.platform === 'darwin') !== isMac(); const cc = I.conn.ctrlCmd ?? cross;
-  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
+  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', I.own && { t: 'Auf Fernseher zeigen …', f: () => tv().catch(fail) }, { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
+
+async function tv() {
+  if (!(await call('s-tv-state')).configured) { toast('Bitte zuerst im Hauptfenster unter „Fernseher“ Home Assistant verbinden.'); return; }
+  const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
+  try { await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor })); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
+}
 
 // --- Vollbild ---
 async function full() { if (document.fullscreenElement) { await document.exitFullscreen(); return; } await document.documentElement.requestFullscreen(); try { await navigator.keyboard?.lock(); } catch { /* nicht unterstützt */ } rfb?.focus(); }

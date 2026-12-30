@@ -31,6 +31,7 @@ var (
 	pGetUserObjectInfo   = user32.NewProc("GetUserObjectInformationW")
 	pGetCursorInfo       = user32.NewProc("GetCursorInfo")
 	pGetIconInfo         = user32.NewProc("GetIconInfo")
+	pLoadCursorW         = user32.NewProc("LoadCursorW")
 	pDrawIconEx          = user32.NewProc("DrawIconEx")
 	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
 	pCreateDIBSection    = gdi32.NewProc("CreateDIBSection")
@@ -173,11 +174,12 @@ type winCapturer struct {
 	curImg *CursorImg
 	curSet bool
 	hidden bool
+	draw   bool // Mauszeiger ins Bild zeichnen
 }
 
 // Alle GDI-Aufrufe laufen auf einem eigenen, festen Thread.
-func newCapturer(m string) Capturer {
-	c := &winCapturer{mon: m, req: make(chan func()), stop: make(chan struct{})}
+func newCapturer(m string, drawCursor bool) Capturer {
+	c := &winCapturer{mon: m, draw: drawCursor, req: make(chan func()), stop: make(chan struct{})}
 	go func() {
 		runtime.LockOSThread() // Thread wird am Ende verworfen
 		for {
@@ -285,6 +287,9 @@ func (c *winCapturer) Grab() (w, h int, pix []byte, err error) {
 			err = e
 			return
 		}
+		if c.draw {
+			drawCursorOn(c.d.dc, a)
+		}
 		pGdiFlush.Call()
 		w, h, pix = a.W, a.H, c.d.pix
 	})
@@ -314,6 +319,25 @@ type bitmapHdr struct {
 	Type, W, H, WBytes int32
 	Planes, Bits       uint16
 	Ptr                uintptr
+}
+
+func drawCursorOn(dc uintptr, a Monitor) {
+	ci := cursorInfo{}
+	ci.Size = uint32(unsafe.Sizeof(ci))
+	if ok, _, _ := pGetCursorInfo.Call(uintptr(unsafe.Pointer(&ci))); ok == 0 || ci.Flags&1 == 0 || ci.Cursor == 0 {
+		return
+	}
+	var ii iconInfo
+	h := ci.Cursor
+	if ok, _, _ := pGetIconInfo.Call(h, uintptr(unsafe.Pointer(&ii))); ok != 0 {
+		if ii.Color != 0 {
+			pDeleteObject.Call(ii.Color)
+		}
+		pDeleteObject.Call(ii.Mask)
+	} else if h, _, _ = pLoadCursorW.Call(0, 32512); h == 0 { // Zeiger nicht lesbar: normaler Pfeil
+		return
+	}
+	pDrawIconEx.Call(dc, uintptr(int(ci.X)-a.X-int(ii.HotX)), uintptr(int(ci.Y)-a.Y-int(ii.HotY)), h, 0, 0, 0, 0, 3)
 }
 
 func (c *winCapturer) Cursor() (img *CursorImg, changed bool) {

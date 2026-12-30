@@ -29,6 +29,8 @@ module.exports = {
   canEncrypt,
   settings: () => load().settings,
   setSettings(p) { Object.assign(load().settings, p); save(); },
+  secret: (k) => dec((load().secrets || {})[k]),
+  setSecret(k, v) { const d = load(); d.secrets = { ...d.secrets, [k]: enc(v) }; save(); },
   list: () => load().connections.map(view),
   get: (id) => load().connections.find((c) => c.id === id),
   password: (id) => { const c = load().connections.find((x) => x.id === id); return c ? dec(c.pw) : ''; },

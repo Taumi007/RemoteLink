@@ -43,6 +43,7 @@ main { overflow: auto; padding: 22px 26px 30px; } main > section { display: grid
 label.f { display: grid; gap: 4px; } label.f > span { font-size: 13px; color: var(--dim); } label.c { display: flex; gap: 9px; align-items: flex-start; } label.c input { margin-top: 3px; }
 .two { display: grid; grid-template-columns: 1fr 130px; gap: 12px; }
 dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 13px; padding: 0; width: min(560px, 94vw); max-height: 92vh; box-shadow: var(--shadow); }
+#tvd { padding: 20px; } #tvd form { display: flex; padding: 14px 0 0; } #tvd .list { margin-top: 14px; }
 dialog::backdrop { background: rgb(0 0 0 / .55); } dialog form { padding: 20px; display: grid; gap: 14px; }
 .types { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; } .types label { border: 1px solid var(--line); border-radius: 9px; padding: 10px; display: grid; gap: 2px; }
 .types label:has(:checked) { border-color: var(--acc); background: var(--raise); } .types label:has(:focus-visible) { outline: 2px solid var(--acc); } .types input { position: absolute; opacity: 0; } .types small { color: var(--dim); line-height: 1.35; }

@@ -44,6 +44,7 @@ type Config struct {
 	Key      []byte `json:"key"`
 	Port     int    `json:"port"`
 	ViewOnly bool   `json:"viewOnly"`
+	AllowAsk bool   `json:"allowAsk"` // Fernseher ohne Ticket: am PC nachfragen
 }
 
 func deriveKey(pw string, salt []byte) []byte {
@@ -212,6 +213,7 @@ type Server struct {
 	cfg   *Config
 	fp    []byte
 	guard guard
+	cast  *castHub
 	preAu chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
 }
 
@@ -220,7 +222,7 @@ func serve(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, preAu: make(chan struct{}, 64)}
+	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, cast: newCastHub(), preAu: make(chan struct{}, 64)}
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		return err
@@ -289,7 +291,16 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		t.SetKeepAlivePeriod(20 * time.Second)
 	}
 	raw.SetDeadline(time.Now().Add(15 * time.Second))
-	tl := tls.Server(raw, tc)
+	// TLS beginnt mit 0x16; ein Browser (Fernseher) dagegen mit "GET"
+	br := bufio.NewReader(raw)
+	if b, err := br.Peek(1); err != nil {
+		return
+	} else if b[0] == 'G' {
+		release()
+		s.http(raw, br, host)
+		return
+	}
+	tl := tls.Server(&peekConn{raw, br}, tc)
 	c := &frameConn{Conn: tl, r: bufio.NewReaderSize(tl, 64<<10)}
 	nonce := make([]byte, 32)
 	rand.Read(nonce)
@@ -299,6 +310,17 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	var h clientHello
 	if err := c.readJSON(&h, 64<<10); err != nil {
+		return
+	}
+	// Programme auf diesem PC dürfen den eigenen Bildschirm auf einen Fernseher schicken. Webseiten im
+	// Browser kommen hier nicht hin, weil sie dieses Protokoll nicht sprechen können.
+	if h.Type == "cast-local" {
+		if !ip.IsLoopback() {
+			return
+		}
+		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors()}) == nil {
+			s.castControl(c)
+		}
 		return
 	}
 	if d := s.guard.blocked(host); d > 0 {
@@ -323,7 +345,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	var err error
 	switch h.Type {
 	case "screen":
-		err = serveScreen(c, h.Monitor, s.cfg.ViewOnly)
+		err = serveScreen(c, h.Monitor, s.cfg.ViewOnly, false)
 	case "control":
 		err = serveControl(c, s.cfg.ViewOnly)
 	case "files":
@@ -332,6 +354,8 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			return
 		}
 		err = serveFiles(c)
+	case "cast":
+		err = s.castControl(c)
 	case "test":
 	default:
 		err = errors.New("unbekannter Kanal")

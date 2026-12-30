@@ -1,0 +1,41 @@
+// Fernseher-Anzeige: App -> nachgebautes Home Assistant -> Chromium als Fernseher -> Testserver
+//   node test/e2e-cast.js <port> <cfg-Datei> <Linux-Testserver> <Ordner für Bilder>
+const { launch, until } = require('./e2e-lib'); const { chromium } = require(process.env.PW); const http = require('http'); const net = require('net'); const crypto = require('crypto'); const path = require('path'); const fs = require('fs'); const { spawn } = require('child_process'); const assert = require('assert');
+const [,, port, cfg, server, out] = process.argv; const KEY = 'test-schluessel';
+// WebSocket von einer anderen Absenderadresse öffnen; gibt den Schließgrund zurück
+const steal = (p, from, origin) => new Promise((res) => { const s = net.connect({ host: '127.0.0.1', port, localAddress: from }); let b = Buffer.alloc(0); s.on('data', (d) => { b = Buffer.concat([b, d]); }); s.on('error', () => {}); s.on('close', () => { const i = b.indexOf('\r\n\r\n'); const f = b.subarray(i + 4); res(b.includes(' 101 ') ? (f[0] === 0x88 ? f.readUInt16BE(2) : 'offen') : Number(b.toString().split(' ')[1])); }); s.write(`GET ${p}/ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin || `http://127.0.0.1:${port}`}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`); setTimeout(() => s.destroy(), 3000); });
+(async () => {
+  const c = JSON.parse(fs.readFileSync(cfg)); c.port = +port; c.allowAsk = true; const cf = path.join(out, 'cast-cfg.json'); fs.writeFileSync(cf, JSON.stringify(c));
+  let log = ''; const run = (ask) => { const p = spawn(server, [cf], { env: { ...process.env, ASK: ask } }); p.stderr.on('data', (d) => { log += d; }); return p; }; let srv = run('ja'); process.on('exit', () => srv.kill());
+  const state = { url: null, title: '', since: 0 }; const msgs = [];
+  const player = `<body style="margin:0;background:#224"><h1 style="color:#fff">Signage</h1><script>let f=null,cur=null;setInterval(async()=>{const s=await (await fetch('/state')).json();if(s.url===cur)return;cur=s.url;if(f)f.remove();f=null;if(cur){f=document.createElement('iframe');f.src=cur;f.style='position:fixed;inset:0;width:100%;height:100%;border:0';document.body.append(f)}},200);addEventListener('message',e=>{if(f&&e.source===f.contentWindow)fetch('/msg?'+e.data.remotelink)})</script>`;
+  const ha = http.createServer(async (q, r) => {
+    const u = new URL(q.url, 'http://x'); let b = ''; for await (const x of q) b += x; const json = (o, s = 200) => { r.writeHead(s, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
+    if (u.pathname === '/player') { r.writeHead(200, { 'content-type': 'text/html' }); r.end(player); return; } if (u.pathname === '/state') { json(state); return; } if (u.pathname === '/msg') { const m = u.search.slice(1); msgs.push(m); if (m === 'ended' || m === 'denied') state.url = null; json({}); return; }
+    if (q.headers['x-remotelink-key'] !== KEY) { json({ message: 'nein' }, 401); return; } const p = u.pathname.split('/').pop();
+    if (p === 'displays') json({ v: 1, displays: [{ id: 'd1', name: 'Bar', group: 'Restaurant', online: true, cast: state.url ? { title: state.title, since: state.since } : null }, { id: 'd2', name: 'Garten', group: 'Außen', online: false, cast: null }] });
+    else if (p === 'cast') { const j = JSON.parse(b); Object.assign(state, { url: j.casts[0].url, title: j.title, since: Date.now() / 1000 }); json({ ok: true, results: [{ display: 'd1', delivered: true }] }); } else if (p === 'stop') { state.url = null; json({ ok: true }); } else json({}, 404);
+  });
+  await new Promise((r) => ha.listen(0, '127.0.0.1', r)); const hp = ha.address().port;
+  const br = await chromium.launch(); const tv = await br.newPage({ viewport: { width: 1920, height: 1080 } }); tv.on('pageerror', (e) => console.log('[tv]', e.message)); tv.on('console', (m) => { if (m.type() === 'error') console.log('[tv]', m.text()); }); await tv.goto(`http://127.0.0.1:${hp}/player`);
+  const { app, home: h, data, open } = await launch([{ id: 'w', type: 'windows', name: 'Büro', host: '127.0.0.1', port: +port }]);
+  await app.evaluate(({ safeStorage }) => safeStorage.setUsePlainTextEncryption(true)); // Linux ohne Schlüsselbund
+  await h.evaluate((p) => window.api.call('settings', {}).then(() => p), port);
+  const canvas = () => { const f = tv.frames().find((x) => x.url().includes('/cast/')); return f ? f.evaluate(() => { const c = document.querySelector('canvas'); if (!c || !c.width) return null; const r = c.getBoundingClientRect(); const d = c.getContext('2d').getImageData(0, 600, c.width, 1).data; return { w: c.width, h: c.height, rw: Math.round(r.width), rh: Math.round(r.height), sum: d.reduce((a, b) => a + b, 0) }; }).catch(() => null) : null; };
+  // falscher Schlüssel, dann verbinden
+  await h.click('[data-tab=tv]'); await h.fill('#tv input >> nth=0', `127.0.0.1:${hp}`); await h.fill('#tv input >> nth=1', 'falsch'); await h.click('#tv button.pri');
+  const secure = await h.evaluate(() => window.api.call('list').then((x) => x.canEncrypt));
+  if (!secure) { console.log('Schlüsselspeicher fehlt auf diesem System, Test nicht möglich'); process.exit(2); }
+  await until(async () => /Schlüssel nicht an/.test(await h.textContent('#toast').catch(() => '')), 'falscher Schlüssel'); await h.fill('#tv input >> nth=1', KEY); await h.click('#tv button.pri'); await h.waitForSelector('#tv .item'); assert(!fs.readFileSync(path.join(data, 'remotelink.json'), 'utf8').includes(KEY)); console.log('ok Home Assistant verbunden, Schlüssel nur verschlüsselt gespeichert');
+  // aus der Sitzung heraus zeigen
+  const w = await open('w', 'geheim'); await w.click('#more'); await w.click('.menu button:has-text("Auf Fernseher zeigen")'); await w.waitForSelector('#tvl .item'); await w.click('#tvl button.pri'); const c1 = await until(canvas, 'Bild am Fernseher', 15000); await until(() => msgs.includes('playing'), 'playing'); await tv.waitForTimeout(600); const c2 = await canvas(); assert(c2.sum > 0); assert.equal(c2.rw, 1920); console.log('ok Bild am Fernseher', JSON.stringify(c1)); await tv.screenshot({ path: path.join(out, 'tv.png') }); await w.screenshot({ path: path.join(out, 'tv-sess.png') });
+  const link = new URL(state.url).pathname; assert.equal(await steal(link, '127.0.0.2'), 4001); assert(await canvas()); console.log('ok geklauter Link von anderem Gerät abgelehnt, Bild läuft weiter');
+  assert.equal(await steal(link, '127.0.0.1', 'http://boese.example'), 403); assert.equal(await steal('/cast/' + 'A'.repeat(43), '127.0.0.1'), 4001); console.log('ok fremde Webseite und erfundenes Ticket abgelehnt');
+  await tv.reload(); await until(canvas, 'Bild nach Neuladen', 15000); console.log('ok Neuladen des Fernsehers übersteht die Anzeige');
+  await w.click('#tvl button:has-text("Beenden")'); await until(() => !tv.frames().some((x) => x.url().includes('/cast/')), 'zurück zur Signage'); assert.equal(await steal(link, '127.0.0.1'), 4001); console.log('ok Beenden, Link danach ungültig');
+  // Dieser PC (lokaler Weg)
+  await w.close(); await h.evaluate(() => 0); await h.click('[data-tab=conns]'); await h.click('[data-tab=tv]'); await h.waitForSelector('#tv .item'); await h.waitForSelector('#tv select option', { state: 'attached' }); await h.selectOption('#tv select', 'B'); await h.click('#tv .list button.pri'); await until(async () => (await canvas())?.w === 800, 'Monitor B', 15000); await h.screenshot({ path: path.join(out, 'tv-home.png') }); console.log('ok dieser PC ohne Passwort-Eingabe, gewählter Monitor'); state.url = null;
+  // Anfrage ohne Ticket
+  await tv.waitForTimeout(600); state.url = `http://127.0.0.1:${port}/cast/ask?name=Bar`; await until(canvas, 'nach Erlauben', 15000); assert(msgs.includes('waiting') && /„Bar“ \(127\.0\.0\.1\)/.test(log)); console.log('ok Anfrage am PC erlaubt'); state.url = null; await tv.waitForTimeout(500);
+  srv.kill(); srv = run('nein'); await tv.waitForTimeout(500); msgs.length = 0; state.url = `http://127.0.0.1:${port}/cast/ask?name=Bar`; await until(() => msgs.includes('denied'), 'abgelehnt'); console.log('ok Anfrage abgelehnt'); process.exit(0);
+})().catch((e) => { console.error('FEHLER', e.message.slice(0, 700)); process.exit(1); });
