@@ -73,9 +73,13 @@ func main() {
 		if mini { // Musik und andere Programme auf dem alten PC haben Vorrang
 			windows.SetPriorityClass(windows.CurrentProcess(), windows.BELOW_NORMAL_PRIORITY_CLASS)
 		}
+		cleanUpdate()
 		err = runServer(filepath.Join(dataDir(), "server.json"))
 	case "run":
 		err = runServer(os.Args[2])
+	case "selfupdate":
+		openLog(filepath.Join(dataDir(), "update.log"))
+		err = applyUpdate()
 	case "install", "uninstall":
 		if cmd == "install" {
 			err = install(os.Args[2])

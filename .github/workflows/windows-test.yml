@@ -1,0 +1,33 @@
+# Test auf echtem Windows: Installation, Dienst, Selbst-Update und Video. Veröffentlicht nichts.
+name: Windows-Test
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/**']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { working-directory: app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - run: npm ci && npm test && npm install --no-save playwright-core
+      - run: go vet -unsafeptr=false . && go test .
+        working-directory: server
+      - run: npm run server && npx electron-builder --win nsis --x64 --publish never
+      - name: Alte Serverfassung bauen, App still installieren
+        run: |
+          (cd ../server && go build -ldflags "-H windowsgui -X main.version=0.9.0 -X main.releaseURL=http://127.0.0.1:8099/" -o ../dist/alt.exe .)
+          ../dist/RemoteLink-Setup-*-x64.exe //S
+          ls "$LOCALAPPDATA/Programs/RemoteLink/RemoteLink.exe"
+      - name: Dienst, Update, Video
+        run: mkdir -p ../bilder && PW=$(node -p "require.resolve('playwright-core')") node test/win-service.js ../dist/alt.exe ../bilder
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: bilder, path: bilder, if-no-files-found: ignore }

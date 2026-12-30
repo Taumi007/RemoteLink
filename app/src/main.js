@@ -4,27 +4,13 @@ const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast');
+const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const ui = require('./ui');
 const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
 for (const f of ['disable-component-update', 'disable-background-networking', 'no-pings']) app.commandLine.appendSwitch(f);
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 if (!app.requestSingleInstanceLock()) app.quit();
-
-const UI = path.join(__dirname, '..', 'ui'); const NOVNC = path.join(__dirname, '..', 'node_modules', '@novnc', 'novnc');
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'";
-
-function serveUi() {
-  protocol.handle('app', async (req) => {
-    const u = new URL(req.url); let base = UI; let p = decodeURIComponent(u.pathname);
-    if (p.startsWith('/novnc/')) { base = NOVNC; p = p.slice(6); }
-    const f = path.normalize(path.join(base, p));
-    if (u.host !== 'ui' || !f.startsWith(base + path.sep)) return new Response('', { status: 404 });
-    try { return new Response(await fs.promises.readFile(f), { headers: { 'content-type': `${MIME[path.extname(f)] || 'application/octet-stream'}; charset=utf-8`, 'content-security-policy': CSP } }); } catch { return new Response('', { status: 404 }); }
-  });
-}
 
 // Unerwartete Fehler protokollieren statt die App mit einem Dialog zu blockieren
 const logErr = (e) => { try { console.error(e); fs.appendFileSync(path.join(app.getPath('userData'), 'fehler.log'), `${new Date().toISOString()} ${(e && e.stack) || e}\n`); } catch { /* egal */ } };
@@ -100,7 +86,7 @@ H('update-restart', async () => {
   updater.restart();
 });
 H('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); H('tv-forget', () => cast.forget()); H('tv-displays', () => cast.displays()); H('tv-monitors', () => cast.monitors());
-H('tv-start', ({ displays, monitor }) => cast.start({ displays, monitor, title: require('os').hostname() })); H('tv-stop', (id) => cast.stop(id));
+H('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() => {}); return cast.start({ displays, monitor, title: require('os').hostname() }); }); H('tv-status', () => cast.status()); H('tv-options', (o) => cast.options(o)); H('tv-stop', (id) => cast.stop(id));
 H('copy', (t) => clipboard.writeText(String(t)));
 
 S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: s.own || !!conn.ssh }; });
@@ -130,14 +116,14 @@ S('download', async ({ session: s, win }, files, ask) => {
 });
 S('cancel-transfer', ({ session: s }, id) => s.transfers.cancel(id));
 S('reveal', ({ session: s }, id) => { const j = s.transfers.jobs.find((x) => x.id === id); if (j && j.result) shell.showItemInFolder(j.result); });
-S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
+S('s-tv-status', () => cast.status()); S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
 S('s-tv-start', ({ session: s }, { displays, monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); return cast.start({ displays, monitor, title: s.conn.name || s.conn.host, target: s.target() }); });
 S('home', () => showHome());
 ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) c.sock.write(Buffer.from(d)); });
 ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.win.webContents === e.sender) i.session.closeChan(id); });
 
 app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
-app.on('second-instance', showHome); app.on('activate', showHome);
+app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else showHome(); }); app.on('activate', showHome);
 app.on('window-all-closed', () => { if (!isMac) app.quit(); });
 app.whenReady().then(() => {
   // Rechtschreibprüfung aus: sonst lädt Chromium Wörterbücher von Google-Servern
@@ -147,7 +133,9 @@ app.whenReady().then(() => {
   const allowed = ['fullscreen', 'keyboardLock', 'pointerLock'];
   session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(allowed.includes(p)));
   session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
-  serveUi(); showHome();
+  ui.serve(session.defaultSession); source.init();
+  if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else showHome();
+  if (app.isPackaged) share.autoUpdate();
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => { if (store.settings().autoUpdate) updater.check(); };
   if (app.isPackaged) { setTimeout(auto, 5000); setInterval(auto, 12 * 3600 * 1000); }

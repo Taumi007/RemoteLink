@@ -39,6 +39,15 @@ function ownAddress() {
     s.once('connect', () => { const a = plain(s.localAddress); s.destroy(); res(a); }); s.once('error', () => rej(new Error('Home Assistant antwortet nicht. Adresse und Netzwerk prüfen.')));
   });
 }
+const DEF = { audio: 1, fps: 30, height: 1080, kbit: 8000 };
+const options = (o) => {
+  const c = { ...DEF, ...store.settings().cast }; if (!o) return c; const ok = { audio: [0, 1, 2], fps: [30, 60], height: [720, 1080, 1440, 2160], kbit: [3000, 8000, 16000, 30000] };
+  for (const k of Object.keys(ok)) if (ok[k].includes(o[k])) c[k] = o[k]; store.setSettings({ cast: c }); return c;
+};
+// Rückmeldung der Fernseher (Bilder je Sekunde, Verzögerung, Ton gesperrt)
+async function status() {
+  const out = {}; await Promise.all([...running].map(async ([d, x]) => { try { const r = await talk(x.target, { op: 'status', tickets: [x.ticket] }); if (r.stats && r.stats[0]) out[d] = r.stats[0]; } catch { /* alter Server oder PC aus */ } })); return out;
+}
 const LOOP = /^(127\.|::1$)/;
 async function talk(target, msg) {
   const r = target ? await A.open(target, 'cast') : await A.openLocal(store.settings().serverPort);
@@ -52,7 +61,7 @@ async function start({ displays, monitor, title, target = null }) {
   if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
   const port = target ? target.port : store.settings().serverPort;
   let t;
-  try { t = await talk(target, { op: 'start', count: displays.length, monitor: monitor || '' }); } catch (e) {
+  try { t = await talk(target, { op: 'start', count: displays.length, monitor: monitor || '', opts: options() }); } catch (e) {
     if (e.code === 'closed' || e.code === 'protocol') throw new Error('Der Server auf dem PC ist zu alt für diese Funktion. Bitte dort aktualisieren.');
     if (e.code === 'ECONNREFUSED' && !target) throw new Error('Dafür muss die Freigabe unter „Dieser PC“ eingeschaltet sein.');
     throw new Error(target ? net.explain(e, { host: target.host, port, type: 'windows' }) : e.message);
@@ -75,5 +84,5 @@ async function stop(display) {
   if (x) await talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {});
   await api('stop', { displays: [display] });
 }
-const state = () => ({ url: store.settings().haUrl || '', configured: !!(store.settings().haUrl && store.secret('haKey')) });
-module.exports = { state, configure, forget, displays: async () => (await api('displays')).displays, monitors, start, stop };
+const state = () => ({ url: store.settings().haUrl || '', options: options(), configured: !!(store.settings().haUrl && store.secret('haKey')) });
+module.exports = { state, configure, forget, displays: async () => (await api('displays')).displays, monitors, start, stop, status, options };

@@ -1,4 +1,4 @@
-import { $, el, toast } from './dom.js'; import { tvList } from './tv.js';
+import { $, el, toast } from './dom.js'; import { tvList, tvOptions } from './tv.js';
 const { call, on } = window.api; let S; let editing = null;
 const KIND = { windows: 'Windows-PC', mac: 'Mac', vnc: 'VNC-Server' };
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
@@ -76,6 +76,7 @@ async function tvTab() {
   b.replaceChildren(head, src, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Fernseher'), rel), list, el('p', { class: 'dim' }, 'Der Fernseher holt sich das Bild direkt von diesem PC. Es wird im eigenen Netz unverschlüsselt übertragen. Der Link gilt nur für diesen einen Fernseher.'), el('div', { class: 'row' }, off));
   const ms = await call('tv-monitors').catch(() => null);
   if (ms) { mon.append(...ms.map((m, i) => el('option', { value: m.id, selected: m.primary }, `Monitor ${i + 1} (${m.w}×${m.h})${m.primary ? ' – Hauptmonitor' : ''}`)), ...(ms.length > 1 ? [el('option', { value: '*' }, 'Alle Monitore')] : [])); src.append(el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), mon)); } else src.append(el('p', {}, 'Damit dieser PC gezeigt werden kann, muss die Freigabe unter „Dieser PC“ eingeschaltet und aktuell sein.'));
+  src.append(tvOptions(s.options, (o) => call('tv-options', o)), el('p', { class: 'dim' }, 'Ton, Auflösung und Qualität gelten ab der nächsten Übertragung, auch von anderen PCs.'));
   src.append(el('p', { class: 'dim' }, 'Einen anderen PC zeigst du, indem du dich mit ihm verbindest und dort „Optionen“ → „Auf Fernseher zeigen“ wählst.'));
   const fail = (e) => list.replaceChildren(el('div', { class: 'empty bad' }, e.message)); const load = () => tvList(call, list, () => ({ monitor: mon.value })).catch(fail); rel.onclick = load; await load();
 }

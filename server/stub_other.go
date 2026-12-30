@@ -5,6 +5,7 @@ package main
 // Nur zum Testen des Protokolls unter Linux.
 
 import (
+	"errors"
 	"io/fs"
 	"log"
 	"os"
@@ -53,6 +54,8 @@ func askUser(_, text string, _ time.Duration) bool {
 	log.Print(text)
 	return os.Getenv("ASK") == "ja"
 }
+func launchApp() error                      { return errors.New("nicht unterstützt") }
+func selfUpdate(string) error               { return errors.New("nicht unterstützt") }
 func newCapturer(m string, _ bool) Capturer { f := &fake{}; f.Select(m); return f }
 func (f *fake) Select(m string) {
 	f.mon, f.w, f.h = m, 1280, 720

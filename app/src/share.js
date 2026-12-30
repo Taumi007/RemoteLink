@@ -40,4 +40,16 @@ async function install({ password, port, viewOnly, allowAsk }) {
   try { await elevated(['install', f]); } finally { fs.rmSync(f, { force: true }); }
   store.setSettings({ serverPort: p });
 }
-module.exports = { status, install, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };
+// Nach einem Update der App den Server nachziehen. Er lädt die Fassung selbst von GitHub und baut sie
+// als Dienst ein, darum braucht es keine Windows-Rückfrage. Server bis 1.2 können das noch nicht.
+let busy = false;
+async function autoUpdate(tries = 0) {
+  if (process.platform !== 'win32' || busy) return; busy = true; let again = 0;
+  try {
+    const s = await status(); if (!s.running || (s.answering && !s.outdated)) return;
+    if (!s.answering) again = 1; else if (newer('1.3.0', s.version)) return; else {
+      try { const r = await A.openLocal(s.port, 'update', { version: app.getVersion() }, 300000); r.sock.destroy(); again = 1; } catch (e) { again = e.code === 'busy' ? 10 : 30; }
+    }
+  } catch { again = 10; } finally { busy = false; if (again && tries < 100) setTimeout(() => autoUpdate(tries + 1), again * 60000); }
+}
+module.exports = { status, install, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };

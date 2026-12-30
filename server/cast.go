@@ -47,16 +47,24 @@ type ticket struct {
 	ip      string // leer = noch nicht benutzt
 	expires time.Time
 	conn    *wsConn
+	opts    castOpts
+	noVideo bool // auf diesem Fernseher gescheitert
+	fails   int
+	smu     sync.Mutex
+	stats   *castStats
 }
 
 type castHub struct {
 	mu     sync.Mutex
 	m      map[string]*ticket
 	asking bool
+	video  *videoHub
 	noAsk  map[string]time.Time // abgelehnt: eine Weile nicht mehr fragen
 }
 
-func newCastHub() *castHub { return &castHub{m: map[string]*ticket{}, noAsk: map[string]time.Time{}} }
+func newCastHub() *castHub {
+	return &castHub{m: map[string]*ticket{}, noAsk: map[string]time.Time{}, video: newVideoHub()}
+}
 
 func (h *castHub) sweep() {
 	now := time.Now()
@@ -72,7 +80,7 @@ func (h *castHub) sweep() {
 	}
 }
 
-func (h *castHub) create(n int, monitor string) ([]string, error) {
+func (h *castHub) create(n int, monitor string, o castOpts) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sweep()
@@ -86,7 +94,7 @@ func (h *castHub) create(n int, monitor string) ([]string, error) {
 			return nil, err
 		}
 		k := base64.RawURLEncoding.EncodeToString(b)
-		h.m[k] = &ticket{monitor: monitor, expires: time.Now().Add(ticketUnused)}
+		h.m[k] = &ticket{monitor: monitor, opts: o.clean(), expires: time.Now().Add(ticketUnused)}
 		out = append(out, k)
 	}
 	return out, nil
@@ -105,13 +113,13 @@ func (h *castHub) stop(keys []string) {
 }
 
 // claim bindet das Ticket an ip. Dasselbe Gerät darf sich neu verbinden und löst die alte Verbindung ab.
-func (h *castHub) claim(key, ip string, c *wsConn) (string, bool) {
+func (h *castHub) claim(key, ip string, c *wsConn) (*ticket, bool) {
 	h.mu.Lock()
 	h.sweep()
 	t := h.m[key]
 	if t == nil || (t.ip != "" && t.ip != ip) {
 		h.mu.Unlock()
-		return "", false
+		return nil, false
 	}
 	old := t.conn
 	t.ip, t.conn = ip, c
@@ -119,7 +127,7 @@ func (h *castHub) claim(key, ip string, c *wsConn) (string, bool) {
 	if old != nil {
 		old.Close()
 	}
-	return t.monitor, true
+	return t, true
 }
 
 func (h *castHub) release(key string, c *wsConn) {
@@ -170,6 +178,7 @@ func (s *Server) castControl(c *frameConn) error {
 		Count   int      `json:"count"`
 		Monitor string   `json:"monitor"`
 		Tickets []string `json:"tickets"`
+		Opts    castOpts `json:"opts"`
 	}
 	c.SetDeadline(time.Now().Add(15 * time.Second))
 	if err := c.readJSON(&m, 64<<10); err != nil {
@@ -177,11 +186,23 @@ func (s *Server) castControl(c *frameConn) error {
 	}
 	switch m.Op {
 	case "start":
-		t, err := s.cast.create(m.Count, m.Monitor)
+		t, err := s.cast.create(m.Count, m.Monitor, m.Opts)
 		if err != nil {
 			return c.writeJSON(map[string]any{"ok": false, "error": err.Error()})
 		}
 		return c.writeJSON(map[string]any{"ok": true, "tickets": t})
+	case "status":
+		out := make([]*castStats, len(m.Tickets))
+		s.cast.mu.Lock()
+		for i, k := range m.Tickets {
+			if t := s.cast.m[k]; t != nil && t.conn != nil {
+				t.smu.Lock()
+				out[i] = t.stats
+				t.smu.Unlock()
+			}
+		}
+		s.cast.mu.Unlock()
+		return c.writeJSON(map[string]any{"ok": true, "stats": out})
 	case "stop":
 		s.cast.stop(m.Tickets)
 		return c.writeJSON(map[string]any{"ok": true})
@@ -200,7 +221,7 @@ func (p *peekConn) Read(b []byte) (int, error) { return p.r.Read(b) }
 
 func httpReply(c net.Conn, status int, ctype string, body []byte) {
 	fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %d\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"+
-		"Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self' ws://%s\r\nConnection: close\r\n\r\n", status, http.StatusText(status), ctype, len(body), c.LocalAddr())
+		"Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; connect-src 'self' ws://%s\r\nConnection: close\r\n\r\n", status, http.StatusText(status), ctype, len(body), c.LocalAddr())
 	c.Write(body)
 }
 
@@ -255,7 +276,7 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 			return
 		}
 		// Ab jetzt wie mit Ticket, aber nur für diese eine Verbindung
-		t, err := s.cast.create(1, "")
+		t, err := s.cast.create(1, "", castOpts{Audio: 1})
 		if err != nil {
 			w.closeWith(closeDenied)
 			return
@@ -263,16 +284,41 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 		key = t[0]
 		defer s.cast.stop(t)
 	}
-	mon, ok := s.cast.claim(key, ip, w)
+	t, ok := s.cast.claim(key, ip, w)
 	if !ok {
 		log.Printf("Fernseher ohne gültiges Ticket: %s", ip)
 		w.closeWith(closeDenied)
 		return
 	}
 	defer s.cast.release(key, w)
+	s.active.Add(1)
+	defer s.active.Add(-1)
 	log.Printf("Fernseher verbunden: %s", ip)
+	q := req.URL.Query()
+	if q.Get("video") == "1" && !mini && !t.noVideo && t.monitor != "*" {
+		began := time.Now()
+		if s.cast.video.serveVideo(w, t, q.Get("audio") == "1", 15*time.Second) {
+			// Bricht das Video immer wieder sofort ab, bleibt es beim einfachen Bild
+			if time.Since(began) > 30*time.Second {
+				t.fails = 0
+			} else if t.fails++; t.fails >= 5 {
+				t.noVideo = true
+			}
+			log.Printf("Fernseher getrennt: %s", ip)
+			return
+		}
+		v := s.cast.video
+		v.mu.Lock()
+		if v.paused {
+			v.plain[w] = true
+			defer func() { v.mu.Lock(); delete(v.plain, w); v.mu.Unlock() }()
+		} else {
+			t.noVideo = true
+		}
+		v.mu.Unlock()
+	}
 	w.writeMsg(1, []byte("ok"))
-	err = serveScreen(&frameConn{Conn: w, r: bufio.NewReader(w)}, mon, true, true)
+	err = serveScreen(&frameConn{Conn: w, r: bufio.NewReader(w)}, t.monitor, true, true)
 	log.Printf("Fernseher getrennt: %s %v", ip, err)
 }
 
@@ -325,30 +371,44 @@ func (w *wsConn) closeWith(code uint16) {
 	time.Sleep(200 * time.Millisecond)
 }
 
-func (w *wsConn) Read(b []byte) (int, error) {
+// readMsg liest einen kurzen, ungeteilten Text des Fernsehers.
+func (w *wsConn) readMsg(max int) ([]byte, error) {
+	if err := w.header(); err != nil {
+		return nil, err
+	}
+	if w.left > uint64(max) {
+		return nil, errors.New("Nachricht zu lang")
+	}
+	b := make([]byte, w.left)
+	_, err := io.ReadFull(w, b)
+	return b, err
+}
+
+// header liest bis zum nächsten Datenrahmen mit Inhalt.
+func (w *wsConn) header() error {
 	for w.left == 0 {
 		var h [2]byte
 		if _, err := io.ReadFull(w.r, h[:]); err != nil {
-			return 0, err
+			return err
 		}
 		n := uint64(h[1] & 127)
 		var x [8]byte
 		if n == 126 {
 			if _, err := io.ReadFull(w.r, x[:2]); err != nil {
-				return 0, err
+				return err
 			}
 			n = uint64(binary.BigEndian.Uint16(x[:]))
 		} else if n == 127 {
 			if _, err := io.ReadFull(w.r, x[:]); err != nil {
-				return 0, err
+				return err
 			}
 			n = binary.BigEndian.Uint64(x[:])
 		}
 		if h[1]&128 == 0 || n > 1<<20 {
-			return 0, errors.New("ungültiger WebSocket-Rahmen")
+			return errors.New("ungültiger WebSocket-Rahmen")
 		}
 		if _, err := io.ReadFull(w.r, w.mask[:]); err != nil {
-			return 0, err
+			return err
 		}
 		w.pos = 0
 		switch h[0] & 15 {
@@ -356,22 +416,29 @@ func (w *wsConn) Read(b []byte) (int, error) {
 			w.left = n
 		default: // Steuerrahmen: höchstens 125 Byte
 			if n > 125 {
-				return 0, errors.New("ungültiger WebSocket-Rahmen")
+				return errors.New("ungültiger WebSocket-Rahmen")
 			}
 			p := make([]byte, n)
 			if _, err := io.ReadFull(w.r, p); err != nil {
-				return 0, err
+				return err
 			}
 			for i := range p {
 				p[i] ^= w.mask[i&3]
 			}
 			if h[0]&15 == 8 {
-				return 0, io.EOF
+				return io.EOF
 			}
 			if h[0]&15 == 9 {
 				w.writeMsg(10, p)
 			}
 		}
+	}
+	return nil
+}
+
+func (w *wsConn) Read(b []byte) (int, error) {
+	if err := w.header(); err != nil {
+		return 0, err
 	}
 	if uint64(len(b)) > w.left {
 		b = b[:w.left]

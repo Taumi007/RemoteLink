@@ -25,6 +25,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/scrypt"
@@ -111,6 +112,7 @@ type frameConn struct {
 	net.Conn
 	r  *bufio.Reader
 	mu sync.Mutex
+	q  chan []byte // nur Videoquelle: Befehle, die nicht warten dürfen
 }
 
 func (c *frameConn) readFrame(max int) ([]byte, error) {
@@ -138,6 +140,15 @@ func (c *frameConn) writeFrame(b []byte) error {
 		return err
 	}
 	return nil
+}
+
+// queue verschickt nebenher; staut es sich, ist die Gegenstelle hin.
+func (c *frameConn) queue(b []byte) {
+	select {
+	case c.q <- b:
+	default:
+		c.Close()
+	}
 }
 
 func (c *frameConn) readJSON(v any, max int) error {
@@ -210,11 +221,12 @@ func localAddr(ip net.IP) bool {
 }
 
 type Server struct {
-	cfg   *Config
-	fp    []byte
-	guard guard
-	cast  *castHub
-	preAu chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
+	cfg    *Config
+	fp     []byte
+	guard  guard
+	cast   *castHub
+	active atomic.Int32  // laufende Fernsteuerungen und Fernseher
+	preAu  chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
 }
 
 func serve(cfg *Config) error {
@@ -264,6 +276,7 @@ type clientHello struct {
 	Cnonce  []byte `json:"cnonce"`
 	Proof   []byte `json:"proof"`
 	Monitor string `json:"monitor"`
+	Version string `json:"version"` // gewünschte Serverversion bei "update"
 }
 
 func (s *Server) handle(raw net.Conn, tc *tls.Config) {
@@ -314,8 +327,46 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	// Programme auf diesem PC dürfen den eigenen Bildschirm auf einen Fernseher schicken. Webseiten im
 	// Browser kommen hier nicht hin, weil sie dieses Protokoll nicht sprechen können.
-	if h.Type == "cast-local" {
+	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" {
 		if !ip.IsLoopback() {
+			return
+		}
+		switch h.Type {
+		case "cast-source":
+			release()
+			if c.writeJSON(map[string]any{"ok": true}) != nil {
+				return
+			}
+			raw.SetDeadline(time.Time{})
+			c.q = make(chan []byte, 256)
+			done := make(chan struct{})
+			defer close(done)
+			go func() {
+				for {
+					select {
+					case b := <-c.q:
+						if c.writeFrame(b) != nil {
+							c.Close()
+							return
+						}
+					case <-done:
+						return
+					}
+				}
+			}()
+			log.Printf("Videoquelle getrennt: %v", s.cast.video.serveSource(c))
+			return
+		case "update":
+			release()
+			raw.SetDeadline(time.Now().Add(5 * time.Minute))
+			res := map[string]any{"ok": true}
+			if n := s.active.Load(); n > 0 {
+				res = map[string]any{"ok": false, "error": "busy"}
+			} else if err := selfUpdate(h.Version); err != nil {
+				log.Printf("Update: %v", err)
+				res = map[string]any{"ok": false, "error": err.Error()}
+			}
+			c.writeJSON(res)
 			return
 		}
 		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors()}) == nil {
@@ -342,6 +393,8 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	raw.SetDeadline(time.Time{})
 	log.Printf("verbunden: %s (%s)", host, h.Type)
+	s.active.Add(1)
+	defer s.active.Add(-1)
 	var err error
 	switch h.Type {
 	case "screen":

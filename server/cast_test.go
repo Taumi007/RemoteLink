@@ -7,12 +7,12 @@ import (
 
 func TestTickets(t *testing.T) {
 	h := newCastHub()
-	k, err := h.create(2, "A")
+	k, err := h.create(2, "A", castOpts{})
 	if err != nil || len(k) != 2 || k[0] == k[1] || len(k[0]) != 43 {
 		t.Fatal(k, err)
 	}
 	a := &wsConn{}
-	if m, ok := h.claim(k[0], "10.0.0.1", a); !ok || m != "A" {
+	if m, ok := h.claim(k[0], "10.0.0.1", a); !ok || m.monitor != "A" {
 		t.Fatal("erstes Gerät muss dürfen")
 	}
 	if _, ok := h.claim(k[0], "10.0.0.2", &wsConn{}); ok {
@@ -30,7 +30,7 @@ func TestTickets(t *testing.T) {
 	if _, ok := h.claim(k[1], "10.0.0.1", a); ok {
 		t.Fatal("beendet")
 	}
-	if _, err := h.create(maxTickets+1, ""); err == nil {
+	if _, err := h.create(maxTickets+1, "", castOpts{}); err == nil {
 		t.Fatal("Obergrenze")
 	}
 }
