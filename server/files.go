@@ -116,7 +116,9 @@ func serveFiles(c *frameConn) error {
 
 // deletable: nur vollständige Pfade, niemals ein ganzes Laufwerk.
 func deletable(p string) bool {
-	return filepath.IsAbs(p) && filepath.Dir(filepath.Clean(p)) != filepath.Clean(p)
+	c := filepath.Clean(p)
+	rest := strings.Trim(c[len(filepath.VolumeName(c)):], `/\`)
+	return filepath.IsAbs(p) && filepath.Dir(c) != c && rest != ""
 }
 
 func removeSafe(p string) error {

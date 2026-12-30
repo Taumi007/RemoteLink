@@ -2,12 +2,17 @@ package main
 
 import (
 	"net"
+	"runtime"
 	"testing"
 )
 
 // Prüft nur die Regel; es wird nichts gelöscht.
 func TestDeletable(t *testing.T) {
-	for p, want := range map[string]bool{"/": false, "": false, "a/b": false, "/x/..": false, "//": false, "/home/x/datei": true} {
+	m := map[string]bool{"/": false, "": false, "a/b": false, "/x/..": false, "//": false, "/home/x/datei": true}
+	if runtime.GOOS == "windows" {
+		m = map[string]bool{"/": false, "": false, `\\`: false, "//": false, `C:`: false, `C:\`: false, `C:\x\..`: false, `a\b`: false, `C:x`: false, `\\srv\daten`: false, `\\srv\daten\`: false, `\\srv\daten\x`: true, `C:\x\datei`: true}
+	}
+	for p, want := range m {
 		if deletable(p) != want {
 			t.Errorf("%q: erwartet %v", p, want)
 		}
