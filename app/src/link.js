@@ -162,7 +162,7 @@ class Control extends EventEmitter {
     try {
       for (;;) {
         const m = await this.f.json();
-        if (m.ev === 'monitors') { this.monitors = m.monitors; this.emit('monitors', m.monitors); } else if (m.ev === 'clipboard') this.emit('clipboard', m.text); else if (m.ev === 'error') this.emit('notice', m.text);
+        if (m.ev === 'monitors') { this.monitors = m.monitors; this.emit('monitors', m.monitors); } else if (m.ev === 'clipboard') this.emit('clipboard', m.text); else if (m.ev === 'privacy') this.emit('privacy', !!m.on); else if (m.ev === 'error') this.emit('notice', m.text);
       }
     } catch { this.sock.destroy(); this.emit('close'); }
   }

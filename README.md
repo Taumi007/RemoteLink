@@ -34,6 +34,11 @@ Bei Windows-PCs unter „Im Netzwerk gefunden“:
 ### Neue IP-Adresse
 Bekommt ein gespeicherter Windows-PC eine andere Adresse (z. B. Kabel statt WLAN), findet RemoteLink ihn im Netz wieder und trägt die neue Adresse selbst ein. Das geht nur, wenn er sich mit dem gespeicherten Passwort ausweist. Über VPN funktioniert die Suche meist nicht.
 
+### Bildschirm am anderen PC ausblenden
+In der Leiste einer Sitzung **Dort ausblenden** wählen. Vor Ort ist dann alles schwarz, Maus und Tastatur sind dort gesperrt, du siehst weiter das normale Bild. Strg+Alt+Entf funktioniert vor Ort weiterhin, das lässt Windows nicht sperren; Touchscreens werden ebenfalls nicht gesperrt.
+- Endet die Verbindung, solange ausgeblendet ist, wird der PC gesperrt, damit niemand offene Fenster sieht. Wer das nicht will, blendet vorher wieder ein.
+- Der PC braucht Windows 10 (Version 2004) oder neuer. Mit dem Mini-Server und bei Macs geht es nicht.
+
 ## Mini-Server für alte PCs (ab Windows 7, auch 32 Bit)
 Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLink-Mini-Server-…-Windows7.exe`: eine einzelne kleine Datei, mit der sich der PC fernsteuern **lässt**.
 1. Datei auf dem alten PC starten und die Windows-Rückfrage bestätigen.
@@ -73,6 +78,9 @@ Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert wer
 - **Ton auf Sonos:** unter „Ton“ einen Lautsprecher wählen (die Integration muss das unterstützen). Der PC ist dabei stumm. Sonos puffert einige Sekunden, für Videos passt der Ton deshalb nicht zum Bild.
 - Unter dem Fernseher steht, wie viele Bilder pro Sekunde PC und Fernseher schaffen. Kommt einer dauerhaft nicht mit, wird das Bild automatisch auf 720p und dann 540p verkleinert.
 - Einfache Einzelbilder ohne Ton gibt es beim Mini-Server, bei „Alle Monitore“, bei gesperrtem PC und wenn dort niemand angemeldet oder RemoteLink nicht installiert ist (portable Version: nur solange sie läuft).
+
+### AirPlay (Versuch)
+Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Liste. Beim ersten Mal zeigt der Fernseher eine PIN, die du in RemoteLink einträgst. Bild und Ton gehen verschlüsselt direkt von der App an den Fernseher. Das Protokoll ist selbst gebaut und noch nicht mit vielen Geräten erprobt; Geräte, die Apples Kopierschutz FairPlay verlangen, gehen nicht. Klappt es nicht, hilft „AirPlay-Protokoll kopieren“ unter „Fernseher fehlt in der Liste?“.
 
 ## Infobereich und Funktionen
 - RemoteLink läuft nach dem Schließen im Infobereich weiter. Ein Klick auf das Symbol öffnet ein kleines Fenster, um schnell auf einen Fernseher zu zeigen; mit der rechten Maustaste beenden. Beides und der Start beim Anmelden lassen sich in den Einstellungen ändern.

@@ -120,16 +120,24 @@ T('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); 
 T('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() => {}); return cast.start({ displays, monitor, title: require('os').hostname() }); }); T('tv-status', () => cast.status()); T('tv-options', (o) => cast.options(o)); T('tv-stop', (id) => cast.stop(id));
 T('open-home', () => { tray.hide(); showHome(); });
 H('tv-link', async ({ monitor }) => { await source.ensure().catch(() => {}); clipboard.writeText(await cast.link({ monitor })); }); H('tv-links-stop', () => cast.stopLinks());
+T('tv-pin', (id, code) => cast.pin(String(id), code)); H('tv-log', () => { const t = cast.airLog(); if (!t) throw new Error('Es gibt noch kein Protokoll. Versuche zuerst, das Bild per AirPlay zu zeigen.'); clipboard.writeText(t); });
 H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(id)); app.on('before-quit', () => cast.closeAll());
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask }; });
+S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy }; });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
 S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
+S('privacy', async ({ session: s, win }, on) => {
+  if (!s.ctl) return; if (on && !store.settings().privacyKnown) {
+    const r = await dialog.showMessageBox(win, { type: 'question', message: 'Bildschirm am anderen PC ausblenden?', detail: 'Dort ist dann alles schwarz, du siehst weiter das normale Bild. Maus und Tastatur sind vor Ort gesperrt.\n\nBeendest du die Verbindung oder bricht sie ab, während ausgeblendet ist, wird der PC gesperrt. Zum Weiterarbeiten braucht man dort dann das Windows-Kennwort. Willst du das nicht, blende den Bildschirm vorher wieder ein.', buttons: ['Ausblenden', 'Abbrechen'], defaultId: 0, cancelId: 1, checkboxLabel: 'Nicht mehr fragen', noLink: true });
+    if (r.response !== 0) return; if (r.checkboxChecked) store.setSettings({ privacyKnown: true });
+  }
+  if (s.ctl) s.ctl.send({ op: 'privacy', on: !!on });
+});
 S('clip-sync', ({ session: s }) => { if (!s.own && !(s.ssh && !s.ssh.closed && s.conn.type === 'mac')) { s.lastClip = null; s.pushClip(); } });
 S('clip-text', () => clipboard.readText());
 S('clip-from-vnc', ({ session: s }, t) => { if (!(s.conn.type === 'mac' && s.ssh && !s.ssh.closed)) s.remoteClip(String(t)); });
@@ -152,6 +160,7 @@ S('download', async ({ session: s, win }, files, ask) => {
 S('cancel-transfer', ({ session: s }, id) => s.transfers.cancel(id));
 S('reveal', ({ session: s }, id) => { const j = s.transfers.jobs.find((x) => x.id === id); if (j && j.result) shell.showItemInFolder(j.result); });
 S('s-tv-options', (_, o) => cast.options(o)); S('s-tv-status', () => cast.status()); S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
+S('s-tv-pin', (_, id, code) => cast.pin(String(id), code));
 S('s-tv-links-stop', () => cast.stopLinks()); S('s-tv-link', async ({ session: s }, { monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); clipboard.writeText(await cast.link({ monitor, target: s.target() })); });
 S('s-tv-start', ({ session: s }, { displays, monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); return cast.start({ displays, monitor, title: s.conn.name || s.conn.host, target: s.target() }); });
 S('home', () => showHome());

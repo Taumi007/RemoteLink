@@ -7,13 +7,15 @@ const seen = new Map(); // ID -> { id, kind, name, model, host, port, at }
 const KINDS = { '_googlecast._tcp.local': 'gc', '_airplay._tcp.local': 'ap' };
 
 const txt = (d) => Object.fromEntries([].concat(d || []).map((b) => { const s = b.toString(); const i = s.indexOf('='); return i < 0 ? [s, ''] : [s.slice(0, i), s.slice(i + 1)]; }));
+// Merkmale stehen als "0xUNTEN,0xOBEN"; Bit 7: nimmt Bildschirme an (Lautsprecher tun das nicht)
+const screenBit = (f) => (parseInt(String(f || '').split(',')[0], 16) >>> 7 & 1) === 1;
 function parse(b, from) {
   const p = dns.decode(b); const all = [...p.answers, ...p.additionals]; const out = [];
   for (const a of all) {
     const kind = a.type === 'PTR' && KINDS[String(a.name).toLowerCase()]; if (!kind) continue; const srv = all.find((x) => x.type === 'SRV' && x.name === a.data); const t = txt(all.find((x) => x.type === 'TXT' && x.name === a.data)?.data);
     const ip = srv && all.find((x) => x.type === 'A' && x.name === srv.data.target); const host = ip ? ip.data : from; if (!nodeNet.isIPv4(host)) continue; const label = String(a.data).slice(0, -(a.name.length + 1));
     if (kind === 'gc') { if (!(Number(t.ca) & 1)) continue; out.push({ id: `gc:${t.id || host}`, kind, name: (t.fn || label).slice(0, 60), model: (t.md || 'Google Cast').slice(0, 40), host, port: srv ? srv.data.port : 8009 }); } // Bit 0: kann Bild
-    else out.push({ id: `ap:${(t.deviceid || host).replace(/:/g, '').toLowerCase()}`, kind, name: label.slice(0, 60), model: (t.model || 'AirPlay').slice(0, 40), maker: (t.manufacturer || '').slice(0, 40), features: t.features || t.ft || '', pk: t.pk || '', flags: t.flags || '', host, port: srv ? srv.data.port : 7000 });
+    else { if (!screenBit(t.features || t.ft)) continue; out.push({ id: `ap:${(t.deviceid || host).replace(/:/g, '').toLowerCase()}`, kind, name: label.slice(0, 60), model: (t.model || 'AirPlay').slice(0, 40), maker: (t.manufacturer || '').slice(0, 40), features: t.features || t.ft || '', pk: t.pk || '', flags: t.flags || '', host, port: srv ? srv.data.port : 7000 }); }
   }
   return out;
 }

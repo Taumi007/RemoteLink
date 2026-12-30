@@ -117,6 +117,7 @@ async function typeClip() {
   const t = (await call('clip-text')).replace(/\r\n?/g, '\n'); if (!t) { toast('Die Zwischenablage enthält keinen Text.'); return; } if (t.length > 5000) { toast('Der Text ist zum Eintippen zu lang (höchstens 5000 Zeichen).'); return; }
   const r = rfb; r?.focus(); let n = 0; for (const ch of t) { if (rfb !== r || !r) return; const k = charKeysym(ch); if (k) { r.sendKey(k, '', true); r.sendKey(k, '', false); } if (++n % 5 === 0) await sleep(20); }
 }
+const drawPrivacy = (p) => { const b = $('#priv'); b.hidden = !p.can; b.textContent = p.on ? 'Dort ausgeblendet' : 'Dort ausblenden'; b.setAttribute('aria-pressed', p.on); }; $('#priv').onclick = () => { call('privacy', $('#priv').getAttribute('aria-pressed') !== 'true').then(() => rfb?.focus()).catch(fail); };
 $('#paste').onclick = () => typeClip().catch(fail);
 
 // --- Menüs ---
@@ -135,7 +136,6 @@ $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => 
   openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', I.own && I.tv && { t: 'Auf Fernseher zeigen …', f: () => tv().catch(fail) }, { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
 
 async function tv() {
-  if (!(await call('s-tv-state')).configured) { toast('Bitte zuerst im Hauptfenster unter „Fernseher“ Home Assistant verbinden.'); return; }
   const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
   $('#tvlink').replaceChildren(linkRow((c, ...a) => call(`s-${c}`, ...a), () => ({ monitor })));
   try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o))); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
@@ -183,8 +183,8 @@ function job(j) {
   b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'nm grow' }, `${j.kind === 'up' ? '↑' : '↓'} ${j.name || 'Vorbereitung …'}`), run ? el('button', { onclick: () => call('cancel-transfer', j.id) }, 'Abbrechen') : j.state === 'fertig' && j.target ? el('button', { onclick: () => call('reveal', j.id) }, 'Anzeigen') : null), run ? el('progress', { max: j.total || 1, value: j.done }) : el('span', { class: j.state === 'fehler' ? 'bad sel' : 'dim' }, j.state === 'fehler' ? j.error : j.state === 'fertig' ? `Fertig, ${size(j.total)}` : 'Abgebrochen'));
   if (!run) { if (j.kind === 'up' && FI.ready && !$('#files').hidden) nav(FI.dir).catch(() => {}); if (j.state === 'fehler') toast(`Übertragung fehlgeschlagen: ${j.error}`); }
 }
-on('session', (ev, d) => { if (ev === 'ask-code') overlay('Bitte am anderen PC erlauben', el('span', {}, 'Dort erscheint eine Frage mit dieser Zahl:', el('b', { class: 'code' }, d), 'Stimmt sie überein, dort auf „Ja“ klicken.'), closeBtn()); else if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
+on('session', (ev, d) => { if (ev === 'ask-code') overlay('Bitte am anderen PC erlauben', el('span', {}, 'Dort erscheint eine Frage mit dieser Zahl:', el('b', { class: 'code' }, d), 'Stimmt sie überein, dort auf „Ja“ klicken.'), closeBtn()); else if (ev === 'privacy') drawPrivacy(d); else if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
 
-I = await call('init'); document.title = I.conn.name || I.conn.host; monitor = I.monitor || ''; $('#scale').value = I.conn.scale || 'fit'; $('#fbtn').hidden = !I.hasFiles;
+I = await call('init'); document.title = I.conn.name || I.conn.host; monitor = I.monitor || ''; $('#scale').value = I.conn.scale || 'fit'; $('#fbtn').hidden = !I.hasFiles; drawPrivacy(I.privacy);
 setMonitors([]); monitor = I.monitor || ''; if (I.own && I.monitors.length) setMonitors(I.monitors); else if (!I.own && (I.conn.regions?.length || I.monitors.length)) { const keep = monitor; const l = I.conn.regions?.length ? I.conn.regions : I.monitors; const w = setInterval(() => { if (ready) { clearInterval(w); setMonitors(frac(l)); if (monitors.some((m) => m.id === keep)) pick(keep); } }, 200); }
 connect();

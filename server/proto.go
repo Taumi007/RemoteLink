@@ -434,7 +434,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService()}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible()}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -498,10 +498,17 @@ func serveControl(c *frameConn, viewOnly bool) error {
 			}
 		}
 	}()
+	hidden := false
+	defer func() {
+		if hidden {
+			privacy.off(true)
+		}
+	}()
 	for {
 		var m struct {
 			Op   string `json:"op"`
 			Text string `json:"text"`
+			On   bool   `json:"on"`
 		}
 		if err := c.readJSON(&m, maxFrame); err != nil {
 			return err
@@ -518,6 +525,19 @@ func serveControl(c *frameConn, viewOnly bool) error {
 			}
 		case "lock":
 			lockWorkstation()
+		case "privacy":
+			if m.On && !hidden {
+				if err := privacy.on(); err != nil {
+					log.Printf("Ausblenden: %v", err)
+					c.writeJSON(map[string]any{"ev": "error", "text": err.Error()})
+				} else {
+					hidden = true
+				}
+			} else if !m.On && hidden {
+				hidden = false
+				privacy.off(false)
+			}
+			c.writeJSON(map[string]any{"ev": "privacy", "on": hidden})
 		}
 	}
 }

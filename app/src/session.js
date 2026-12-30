@@ -7,7 +7,7 @@ const norm = (t) => t.replace(/\r\n/g, '\n');
 // Eine Sitzung = ein Zielgerät; mehrere Fenster (Monitore) teilen sie sich.
 class Session {
   constructor(conn, password, onEnd, ask = false, token = null) {
-    this.ask = ask; this.token = token;
+    this.ask = ask; this.token = token; this.privacy = { can: false, on: false };
     this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
     this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
   }
@@ -51,6 +51,7 @@ class Session {
       await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
+      const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on }); }; priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
       c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
       this.pushClip();
     } else if (this.conn.ssh) {

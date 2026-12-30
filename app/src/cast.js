@@ -3,7 +3,7 @@
 // weiter; das Bild holt sich der Fernseher direkt vom PC.
 const { net: enet } = require('electron'); const nodeNet = require('net');
 const A = require('./link'); const net = require('./net'); const store = require('./store'); const features = require('./features'); const devices = require('./devices');
-const { Viewer } = require('./viewer'); const { CastSession } = require('./gcast');
+const { Viewer } = require('./viewer'); const { CastSession } = require('./gcast'); const { AirplaySession } = require('./airplay'); const { AirSound } = require('./airsound'); const hap = require('./hap');
 
 const running = new Map(); // Fernseher-ID -> { target, ticket }
 const plain = (a) => String(a || '').replace(/^::ffff:/, '');
@@ -63,7 +63,26 @@ async function displaysNow() {
   const own = d.filter((x) => KIND[x.kind]).map((x) => { const r = running.get(x.id); return { id: x.id, name: x.name, group: [KIND[x.kind], x.model].filter((t, i, l) => l.indexOf(t) === i).join(' · '), online: true, manual: !!x.manual, note: r ? '' : failed.get(x.id) || '', cast: r ? { title: r.title, since: r.since } : null }; });
   if (h.error && !own.length) throw new Error(h.error); return { displays: [...h.displays, ...own], speakers: h.speakers, error: h.error || '' };
 }
-const KIND = { gc: 'Google Cast' };
+const KIND = { gc: 'Google Cast', ap: 'AirPlay' };
+// --- AirPlay: Schlüssel dieses PCs, gekoppelte Fernseher, Protokoll für die Fehlersuche ---
+let keysMem = null;
+function airKeys() { if (!keysMem) { try { keysMem = JSON.parse(store.secret('airplay')); } catch { /* noch keine */ } if (!keysMem || !keysMem.me) keysMem = { me: hap.identity(), peers: {} }; } return keysMem; }
+function pair(id, peer) { const k = airKeys(); if (peer) k.peers[id] = peer; else delete k.peers[id]; store.setSecret('airplay', JSON.stringify(k)); }
+const logs = []; const log = (...a) => { logs.push(`${new Date().toISOString().slice(11, 23)} ${a.map((x) => (typeof x === 'object' ? JSON.stringify(x, (_, v) => (typeof v === 'bigint' ? String(v) : v)) : String(x))).join(' ')}`); if (logs.length > 400) logs.splice(0, 100); };
+const airLog = () => logs.join('\n');
+const pins = new Map(); // Fernseher, die gerade eine PIN zeigen -> { session, args }
+function dropPin(id) { const p = pins.get(id); if (!p) return; pins.delete(id); clearTimeout(p.timer); p.session.close(); }
+async function airConnect(dev, args) {
+  dropPin(dev.id); log(`--- ${dev.model} ${dev.host}:${dev.port}`); const session = new AirplaySession({ host: dev.host, port: dev.port, me: airKeys().me, peer: airKeys().peers[dev.id] || null, name: args.title || 'RemoteLink', log });
+  try { if (!(await session.connect()).needPin) return session; } catch (e) { log('Fehler', e.message); session.close(); throw e; }
+  pins.set(dev.id, { session, args, timer: setTimeout(() => dropPin(dev.id), 120000) }); return null;
+}
+async function pin(id, code) {
+  const p = pins.get(id); if (!p || p.session.r.closed) { dropPin(id); throw new Error('Der Fernseher wartet nicht mehr auf die PIN. Bitte noch einmal auf „Zeigen“ klicken.'); } if (code === null) { dropPin(id); return null; }
+  code = String(code).replace(/\D/g, ''); if (code.length < 4) throw new Error('Bitte die PIN vom Fernseher eintragen.');
+  clearTimeout(p.timer); pins.delete(id); try { pair(id, await p.session.pin(code)); log('gekoppelt'); } catch (e) { log('Kopplung', e.message); p.session.close(); throw new Error(`${e.message} Klicke noch einmal auf „Zeigen“, dann erscheint eine neue PIN.`); }
+  return startDirect(id, p.args, p.session);
+}
 async function fromHA() { const r = await api('displays'); return { displays: r.displays || [], speakers: features.on('sonos') ? (r.speakers || []).filter((s) => s && s.id && nodeNet.isIPv4(s.ip)) : [] }; }
 const LOOP = /^(127\.|::1$)/;
 async function talk(target, msg) {
@@ -82,19 +101,20 @@ async function begin(target, port, msg) {
 }
 
 // Direkt vom PC aus: Diese App holt das Video wie ein Fernseher vom Server und reicht es an das Gerät weiter.
-async function startDirect(id, { monitor, title, target }) {
+async function startDirect(id, args, air = null) {
+  const { monitor, title, target } = args;
   const dev = (await devices.list()).find((d) => d.id === id); if (!dev) throw new Error('Das Gerät ist nicht mehr da.'); if (monitor === '*') throw new Error('Bitte einen einzelnen Monitor wählen. „Alle Monitore“ geht hier nicht.');
   const port = target ? target.port : store.settings().serverPort; const { speaker, ...o } = options(); const opts = { ...o, height: Math.min(o.height, 1080), fps: Math.min(o.fps, 30), kbit: Math.min(o.kbit, 10000) };
-  if (running.has(id)) await stop(id); failed.delete(id);
-  const t = await begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts }); const revoke = () => talk(target, { op: 'stop', tickets: t.tickets }).catch(() => {}); let viewer; let session;
+  if (running.has(id)) await stop(id); failed.delete(id); if (dev.kind === 'ap' && !air) { air = await airConnect(dev, args); if (!air) return { pin: { id, name: dev.name } }; }
+  let t; try { t = await begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts }); } catch (e) { if (air) air.close(); throw e; } let snd = null; const revoke = () => talk(target, { op: 'stop', tickets: t.tickets }).catch(() => {}); let viewer; let session;
   try {
     viewer = new Viewer(`http://${LOOP.test(t.address) ? '127.0.0.1' : t.address}:${port}/cast/${t.tickets[0]}`, opts.audio !== 0);
     const c = await new Promise((res, rej) => { const k = setTimeout(() => rej(new Error('Der PC liefert kein Video. Ist er gesperrt oder RemoteLink dort nicht installiert?')), 25000); viewer.once('config', (x) => { clearTimeout(k); res(x); }); viewer.once('end', (x) => { clearTimeout(k); rej(new Error(x || 'Der PC hat die Übertragung beendet.')); }); });
-    session = new CastSession({ host: dev.host, port: dev.port, viewer, fps: opts.fps, kbit: opts.kbit, width: c.width, height: c.height }); await session.open();
-  } catch (e) { if (viewer) viewer.close(); await revoke(); throw e; }
+    if (air) { session = air; if (opts.audio !== 0) { snd = new AirSound(viewer); } await air.open(viewer, { fps: opts.fps, sound: snd && snd.source() }); } else { session = new CastSession({ host: dev.host, port: dev.port, viewer, fps: opts.fps, kbit: opts.kbit, width: c.width, height: c.height }); await session.open(); }
+  } catch (e) { if (air) { log('Fehler', e.message); air.close(); } if (snd) snd.close(); if (viewer) viewer.close(); await revoke(); throw e; }
   const x = { target, ticket: t.tickets[0], session, title, since: Date.now() }; running.set(id, x);
-  session.on('end', (why) => { if (running.get(id) === x) running.delete(id); if (why) failed.set(id, why); revoke(); });
-  return { note: speaker && features.on('sonos') ? 'Der Ton läuft bei Google Cast am Fernseher, nicht über Sonos.' : '' };
+  const done = (why) => { if (snd) snd.close(); if (air) log('Ende', why); if (running.get(id) === x) running.delete(id); if (why) failed.set(id, why); revoke(); }; if (session.over) done('Der Fernseher hat die Übertragung beendet.'); else session.on('end', done);
+  return { note: speaker && features.on('sonos') ? `Der Ton läuft bei ${KIND[dev.kind]} am Fernseher, nicht über Sonos.` : '' };
 }
 function closeAll() { for (const x of running.values()) if (x.session) x.session.close(); }
 
@@ -102,7 +122,7 @@ function closeAll() { for (const x of running.values()) if (x.session) x.session
 async function start({ displays, monitor, title, target = null }) {
   if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
   const direct = displays.filter(isDirect); displays = displays.filter((d) => !isDirect(d));
-  if (direct.length) { const r = await Promise.all(direct.map((d) => startDirect(d, { monitor, title, target }))); if (!displays.length) return { failed: 0, note: r[0].note }; }
+  if (direct.length) { const r = await Promise.all(direct.map((d) => startDirect(d, { monitor, title, target }))); if (!displays.length) return { failed: 0, note: r[0].note, pin: r.map((x) => x.pin).find(Boolean) }; }
   const port = target ? target.port : store.settings().serverPort;
   const { speaker, ...opts } = options(); let box = null; let note = '';
   if (speaker && features.on('sonos')) { box = (await fromHA()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
@@ -140,4 +160,4 @@ async function stop(display) {
   await api('stop', { displays: [display] });
 }
 const state = () => ({ url: store.settings().haUrl || '', options: options(), configured: !!(store.settings().haUrl && store.secret('haKey')) });
-module.exports = { closeAll, busy: () => [...running.values()].some((x) => x.session), addDevice: devices.add, removeDevice: devices.remove, state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };
+module.exports = { closeAll, pin, airLog, busy: () => [...running.values()].some((x) => x.session), addDevice: devices.add, removeDevice: devices.remove, state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };

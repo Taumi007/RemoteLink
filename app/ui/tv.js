@@ -26,13 +26,22 @@ export function linkRow(call, args) {
   x.onclick = async () => { try { await call('tv-links-stop'); x.hidden = true; toast('Die kopierten Links gelten nicht mehr.'); } catch (e) { toast(e.message); } };
   return el('div', { class: 'row wrap' }, b, x, el('span', { class: 'dim' }, 'Zum Ansehen im Browser eines anderen Geräts im Netz'));
 }
+// Beim ersten Mal zeigt der Fernseher eine PIN; danach kennt er diesen PC
+function askPin(call, p) {
+  const i = el('input', { inputMode: 'numeric', maxLength: 8, autocomplete: 'off', required: true, 'aria-label': 'PIN' }); const go = el('button', { class: 'pri' }, 'Verbinden'); const no = el('button', { type: 'button', class: 'flat' }, 'Abbrechen');
+  const f = el('form', {}, el('h1', {}, 'PIN eingeben'), el('p', {}, `„${p.name}“ zeigt jetzt eine PIN. Das ist nur beim ersten Mal nötig.`), el('label', { class: 'f' }, el('span', {}, 'PIN'), i), el('div', { class: 'row' }, el('span', { class: 'grow' }), no, go)); const d = el('dialog', { id: 'pind' }, f); document.body.append(d);
+  return new Promise((res, rej) => {
+    const end = (g, x) => { d.remove(); g(x); }; const cancel = () => { call('tv-pin', p.id, null).catch(() => {}); end(res, null); }; no.onclick = cancel; d.addEventListener('cancel', (e) => { e.preventDefault(); if (!go.disabled) cancel(); });
+    f.onsubmit = async (e) => { e.preventDefault(); go.disabled = no.disabled = true; go.textContent = 'Verbinde …'; try { end(res, await call('tv-pin', p.id, i.value)); } catch (x) { end(rej, x); } }; d.showModal(); i.focus();
+  });
+}
 export async function tvList(call, box, startArgs, got) {
   let timer = 0;
   const load = async () => {
     clearTimeout(timer); const [r, st] = await Promise.all([call('tv-displays'), call('tv-status').catch(() => ({}))]); const l = r.displays; if (got) got(r);
-    if (!l.length) { box.replaceChildren(el('div', { class: 'empty' }, 'Noch kein Fernseher gefunden. Geräte mit Google Cast erscheinen von selbst, wenn sie im gleichen Netz eingeschaltet sind.')); return; }
+    if (!l.length) { box.replaceChildren(el('div', { class: 'empty' }, 'Noch kein Fernseher gefunden. Geräte mit Google Cast oder AirPlay erscheinen von selbst, wenn sie im gleichen Netz eingeschaltet sind.')); return; }
     box.replaceChildren(...(r.error ? [el('div', { class: 'empty bad' }, `Home Assistant: ${r.error}`)] : []), ...l.map((d) => {
-      const act = (text, cls, wait, fn) => { const b = el('button', { class: cls }, text); b.onclick = async () => { b.disabled = true; b.textContent = wait; try { const x = await fn(); if (x && x.note) toast(x.note, 8000); } catch (e) { toast(e.message, 8000); } await load().catch((e) => toast(e.message)); }; return b; };
+      const act = (text, cls, wait, fn) => { const b = el('button', { class: cls }, text); b.onclick = async () => { b.disabled = true; b.textContent = wait; try { let x = await fn(); if (x && x.pin) x = await askPin(call, x.pin); if (x && x.note) toast(x.note, 8000); } catch (e) { toast(e.message, 8000); } await load().catch((e) => toast(e.message)); }; return b; };
       const live = d.cast && info(st[d.id]);
       return el('div', { class: 'item' }, el('span', { class: `dot${d.online ? ' on' : ''}`, title: d.online ? 'erreichbar' : 'nicht erreichbar' }), el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, d.cast ? `Zeigt „${d.cast.title || 'PC'}“${since(d.cast.since)}` : [d.group, d.online ? '' : 'nicht erreichbar'].filter(Boolean).join(' · ') || 'Signage'), live ? el('div', { class: 'sub live', title: live }, live) : null, d.note ? el('div', { class: 'sub bad' }, d.note) : null),
         d.manual && !d.cast ? act('Entfernen', 'flat', 'Entfernt …', () => call('tv-remove', d.id)) : null,

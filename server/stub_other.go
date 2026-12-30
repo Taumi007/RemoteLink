@@ -19,14 +19,20 @@ type Input interface {
 }
 type nullInput struct{}
 
-func (nullInput) Key(k uint32, d bool)       { log.Printf("key %x %v", k, d) }
-func (nullInput) Pointer(m, x, y int)        { log.Printf("ptr %d %d %d", m, x, y) }
-func (nullInput) ReleaseAll()                {}
-func newInput(Capturer) Input                { return nullInput{} }
-func keepAwake(bool)                         {}
-func isService() bool                        { return false }
-func sendSAS() error                         { return nil }
-func lockWorkstation()                       {}
+func (nullInput) Key(k uint32, d bool) { log.Printf("key %x %v", k, d) }
+func (nullInput) Pointer(m, x, y int)  { log.Printf("ptr %d %d %d", m, x, y) }
+func (nullInput) ReleaseAll()          {}
+func newInput(Capturer) Input          { return nullInput{} }
+func keepAwake(bool)                   {}
+func isService() bool                  { return false }
+func sendSAS() error                   { return nil }
+func lockWorkstation()                 {}
+func privacyPossible() bool            { return true }
+func lockFirst()                       { log.Print("PC gesperrt") }
+func startPrivacy() (func(), error) {
+	log.Print("ausgeblendet")
+	return func() { log.Print("wieder sichtbar") }, nil
+}
 func hidden(fs.FileInfo) bool                { return false }
 func impersonateUser() (func() error, error) { return func() error { return nil }, nil }
 func drives() []fileEntry                    { return []fileEntry{{Name: "/", Path: "/", Dir: true}} }
