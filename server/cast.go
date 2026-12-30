@@ -257,8 +257,10 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	}
 	// Nur unter der eigenen IP-Adresse ansprechbar: verhindert, dass fremde Webseiten über einen
 	// umgebogenen Namen (DNS-Rebinding) zugreifen.
+	// Lautsprecher schicken den Host-Kopf teils ohne Port oder gar nicht; ihr Ticket gilt ohnehin nur für ihre Adresse.
 	host, _, _ := net.SplitHostPort(req.Host)
-	if req.Method != "GET" && !(req.Method == "HEAD" && strings.HasPrefix(req.URL.Path, "/audio/")) || net.ParseIP(host) == nil {
+	audio := strings.HasPrefix(req.URL.Path, "/audio/")
+	if req.Method != "GET" && !(req.Method == "HEAD" && audio) || net.ParseIP(host) == nil && !audio {
 		httpReply(c, 403, "text/plain", nil)
 		return
 	}
@@ -266,7 +268,7 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	switch key := strings.TrimPrefix(p, "/cast/"); {
 	case p == "/cast.js":
 		httpReply(c, 200, "text/javascript", castJS)
-	case strings.HasPrefix(p, "/audio/"):
+	case audio:
 		s.audio(c, strings.TrimSuffix(strings.TrimPrefix(p, "/audio/"), ".mp3"), ip, req.Method == "HEAD")
 	case key == p || key == "":
 		httpReply(c, 404, "text/plain", nil)
