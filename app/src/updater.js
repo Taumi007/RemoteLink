@@ -1,14 +1,16 @@
 'use strict';
 // Updates von GitHub. Installierte Windows-Version: laden und installieren.
-// Portable Version und Mac (ohne Apple-Signatur kein Selbst-Update möglich): Hinweis mit Link.
-const { app, shell, net } = require('electron'); const fs = require('fs'); const path = require('path');
+// Mac: siehe macupdate.js. Portable Version, oder wenn der Ordner schreibgeschützt ist: Hinweis mit Link.
+const { app, shell, net } = require('electron'); const fs = require('fs'); const path = require('path'); const M = require('./macupdate');
 const REPO = 'Taumi007/RemoteLink'; const PAGE = `https://github.com/${REPO}/releases/latest`;
 const testUrl = app.isPackaged ? '' : process.env.REMOTELINK_UPDATE_URL || '';
 
 const logErr = (e) => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'fehler.log'), `${new Date().toISOString()} Update: ${e.message}\n`); } catch { /* egal */ } };
 let state = { state: 'idle', current: app.getVersion() }; let notify = () => {}; let up = null; let busy = null;
 const set = (s) => { state = { current: app.getVersion(), auto: canInstall(), ...s }; notify(state); return state; };
-const canInstall = () => !!testUrl || (process.platform === 'win32' && app.isPackaged && fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall RemoteLink.exe')));
+const mac = process.platform === 'darwin' && app.isPackaged; const macReady = mac && M.possible(process.execPath); let rel = null;
+if (macReady) { try { M.cleanup(process.execPath); } catch { /* nächstes Mal */ } }
+const canInstall = () => !!testUrl || macReady || (process.platform === 'win32' && app.isPackaged && fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall RemoteLink.exe')));
 const newer = (a, b) => { const p = (v) => String(v).replace(/^v/, '').split('-')[0].split('.').map(Number); const [x, y] = [p(a), p(b)]; for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
 
 function updater() {
@@ -21,9 +23,9 @@ function updater() {
   return up;
 }
 async function latest() {
-  if (canInstall()) { const r = await updater().checkForUpdates(); return r && r.updateInfo.version; }
+  if (canInstall() && !mac) { const r = await updater().checkForUpdates(); return r && r.updateInfo.version; }
   const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000), credentials: 'omit' });
-  if (r.status === 404) return null; if (!r.ok) throw new Error(`HTTP ${r.status}`); return String((await r.json()).tag_name).replace(/^v/, '');
+  if (r.status === 404) return null; if (!r.ok) throw new Error(`HTTP ${r.status}`); rel = await r.json(); return String(rel.tag_name).replace(/^v/, '');
 }
 async function check() {
   if (busy || ['loading', 'ready'].includes(state.state)) return state;
@@ -36,12 +38,17 @@ async function install() {
   if (state.state !== 'available') return state;
   if (!canInstall()) { await shell.openExternal(PAGE); return state; }
   const { version } = state; set({ state: 'loading', version, percent: 0 });
-  try { await updater().downloadUpdate(); return set({ state: 'ready', version }); } catch (e) { return set({ state: 'available', version, error: `Update wurde nicht geladen: ${/sha512/i.test(e.message) ? 'Prüfsumme stimmt nicht.' : 'Verbindung prüfen und noch einmal versuchen.'}` }); }
+  try { if (mac) await M.prepare((u, o) => net.fetch(u, o), rel, process.execPath, process.arch, 'app.remotelink.desktop', (percent) => set({ state: 'loading', version, percent })); else await updater().downloadUpdate(); return set({ state: 'ready', version }); } catch (e) { logErr(e); return set({ state: 'available', version, error: `Update wurde nicht geladen: ${e.show ? e.show : /sha512/i.test(e.message) ? 'Prüfsumme stimmt nicht.' : 'Verbindung prüfen und noch einmal versuchen.'}` }); }
+}
+function restart() {
+  if (state.state !== 'ready') return; if (!mac) { updater().quitAndInstall(true, true); return; }
+  try { M.swap(process.execPath); } catch (e) { logErr(e); set({ state: 'available', version: state.version, error: 'macOS hat das Austauschen verhindert. Bitte die neue Version von Hand in „Programme“ ziehen.' }); shell.openExternal(PAGE); return; }
+  M.reopen(process.execPath); app.quit(); setTimeout(() => app.exit(0), 5000);
 }
 // Vollautomatisch: laden, dann einbauen, sobald niemand RemoteLink benutzt
 let waiting = null;
 async function background(idle, before) {
   await check(); if (state.state === 'available' && canInstall()) await install(); if (state.state !== 'ready' || waiting) return;
-  const go = () => { if (idle()) { clearInterval(waiting); waiting = null; before(); up.quitAndInstall(true, true); } }; waiting = setInterval(go, 60000); go();
+  const go = () => { if (idle()) { clearInterval(waiting); waiting = null; before(); restart(); } }; waiting = setInterval(go, 60000); go();
 }
-module.exports = { background, check, install, newer, get: () => state, restart: () => { if (state.state === 'ready') updater().quitAndInstall(true, true); }, onChange: (f) => { notify = f; } };
+module.exports = { background, check, install, newer, get: () => state, restart, onChange: (f) => { notify = f; } };

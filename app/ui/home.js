@@ -119,7 +119,7 @@ $('#uchk').onclick = guard(() => busy($('#uchk'), 'Suche …', async () => drawU
 // --- Einstellungen ---
 const FEAT = [['share', 'Diesen PC freigeben', 'Tab „Dieser PC“. Eine laufende Freigabe bleibt, bis du sie dort entfernst.'], ['files', 'Dateien übertragen'], ['tv', 'Auf Fernseher zeigen', 'Über Home Assistant mit Restaurant Signage'], ['sonos', 'Ton auf Sonos ausgeben'], ['tray', 'Symbol im Infobereich']];
 function drawOptions() {
-  const o = S.settings; const f = o.features; $('#updates').value = o.updates; $('#autostart').checked = o.autostart; $('#stay').checked = o.stay; $('#trayopts').hidden = !f.tray; const win = S.platform === 'win32'; $('#updates').querySelector('[value=auto]').hidden = !win;
+  const o = S.settings; const f = o.features; $('#updates').value = o.updates; $('#autostart').checked = o.autostart; $('#stay').checked = o.stay; $('#trayopts').hidden = !f.tray; const win = S.platform === 'win32'; $('#updates').querySelector('[value=auto]').hidden = S.platform === 'linux';
   $('#feats').replaceChildren(...FEAT.map(([k, t, h]) => { const i = el('input', { type: 'checkbox', checked: f[k], name: k }); i.onchange = guard(async () => { await call('features', { [k]: i.checked }); await refresh(); }); return el('label', { class: 'c' }, i, el('span', {}, t, h ? el('br') : null, h ? el('small', { class: 'dim' }, h) : null)); }));
   document.querySelector('[data-tab=share]').hidden = !f.share; document.querySelector('[data-tab=tv]').hidden = !f.tv;
 }

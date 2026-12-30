@@ -7,7 +7,7 @@ Fernsteuerung für Windows-PCs und Macs im eigenen Netz oder über VPN. Kein Kon
 2. Alternative ohne Installation: ZIP entpacken und `RemoteLink.exe` starten.
 
 ## Updates
-RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Version. Unter Einstellungen → Updates wählst du: automatisch im Hintergrund installieren (nur wenn keine Verbindung offen ist und du RemoteLink nicht benutzt), nur Bescheid geben oder nicht suchen. Die portable Version und der Mac öffnen stattdessen die Download-Seite.
+RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Version. Unter Einstellungen → Updates wählst du: automatisch im Hintergrund installieren (nur wenn keine Verbindung offen ist und du RemoteLink nicht benutzt), nur Bescheid geben oder nicht suchen. Die portable Version öffnet stattdessen die Download-Seite. Am Mac geht das ab 1.6.1, wenn RemoteLink im Ordner „Programme“ liegt.
 
 Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne Windows-Rückfrage: Er lädt seine neue Fassung direkt von GitHub, prüft sie und holt bei Problemen die alte zurück. Während jemand verbunden ist, wartet er. Server bis Version 1.2 brauchen dafür einmalig noch den Knopf „Aktualisieren“.
 

@@ -172,6 +172,10 @@ app.whenReady().then(() => {
   ui.serve(session.defaultSession); source.init(); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
   const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
   if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
+  // Außerhalb von „Programme“ kann sich die App nicht selbst aktualisieren, und macOS vergisst leichter ihre Erlaubnisse
+  if (isMac && app.isPackaged && !hidden && !app.isInApplicationsFolder() && !store.settings().moveAsked) {
+    dialog.showMessageBox({ type: 'question', message: 'RemoteLink in den Ordner „Programme“ verschieben?', detail: 'Nur dort funktionieren automatische Updates zuverlässig. RemoteLink startet danach neu.', buttons: ['Verschieben', 'Nicht jetzt'], defaultId: 0, cancelId: 1 }).then((r) => { store.setSettings({ moveAsked: true }); if (r.response === 0) app.moveToApplicationsFolder({ conflictHandler: () => true }); }).catch(logErr);
+  }
   applyAutostart(); if (app.isPackaged) app.setAsDefaultProtocolClient('remotelink');
   if (app.isPackaged) share.autoUpdate();
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });

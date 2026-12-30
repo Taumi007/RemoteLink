@@ -1,0 +1,9 @@
+// Teile des Mac-Updates, die ohne Mac prüfbar sind
+const M = require('../src/macupdate'); const assert = require('assert'); const crypto = require('crypto'); const fs = require('fs'); const os = require('os'); const path = require('path');
+(async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'rl-mac-')); const body = crypto.randomBytes(3e5); const fetch = async () => new Response(body); const f = path.join(d, 'x.zip'); const a = (h) => ({ size: body.length, digest: `sha256:${h}`, browser_download_url: 'x' }); let p = 0;
+  await M.download(fetch, a(crypto.createHash('sha256').update(body).digest('hex')), f, (x) => { p = x; }); assert(fs.readFileSync(f).equals(body)); assert.equal(p, 100); await assert.rejects(M.download(fetch, a('0'.repeat(64)), f, () => {}), /Prüfsumme/); assert(!fs.existsSync(f)); await assert.rejects(M.download(fetch, { ...a(''), digest: null }, f, () => {}), /keine Prüfsumme/);
+  const exe = path.join(d, 'RemoteLink.app/Contents/MacOS/RemoteLink'); const put = (x, t) => { fs.mkdirSync(path.dirname(x), { recursive: true }); fs.writeFileSync(x, t); }; put(exe, 'alt'); assert(M.possible(exe)); assert(!M.possible('/private/var/x/AppTranslocation/y/d/RemoteLink.app/Contents/MacOS/RemoteLink'));
+  assert.throws(() => M.swap(exe)); fs.mkdirSync(path.join(d, '.RemoteLink-Update')); assert.throws(() => M.swap(exe)); assert.equal(fs.readFileSync(exe, 'utf8'), 'alt'); put(path.join(d, '.RemoteLink-Update/neu/RemoteLink.app/Contents/MacOS/RemoteLink'), 'neu'); M.swap(exe); assert.equal(fs.readFileSync(exe, 'utf8'), 'neu'); M.cleanup(exe); assert.deepEqual(fs.readdirSync(d), ['RemoteLink.app']);
+  assert.equal(M.pick({ tag_name: 'v1.6.0', assets: [{ name: 'RemoteLink-Mac-1.6.0-x64.zip' }, { name: 'RemoteLink-Mac-1.6.0-arm64.zip' }] }, 'arm64').name, 'RemoteLink-Mac-1.6.0-arm64.zip'); console.log('ok Mac-Update');
+})().catch((e) => { console.error(e); process.exit(1); });

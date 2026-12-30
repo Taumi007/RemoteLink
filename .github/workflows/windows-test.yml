@@ -49,7 +49,16 @@ jobs:
           for a in arm64 x64; do
             mkdir -p ../m/$a && ditto -xk ../dist/RemoteLink-Mac-*-$a.zip ../m/$a
             codesign --verify --deep --strict ../m/$a/RemoteLink.app
-            dwarfdump --uuid ../m/$a/RemoteLink.app/Contents/MacOS/RemoteLink node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+            dwarfdump --uuid ../m/$a/RemoteLink.app/Contents/MacOS/RemoteLink
           done
           ../m/arm64/RemoteLink.app/Contents/MacOS/RemoteLink & P=$!
           sleep 12; kill -0 $P && echo "ok App läuft"; kill $P
+      - name: Selbst-Update auf die echte letzte Veröffentlichung
+        run: |
+          npx electron-builder --mac zip --arm64 --publish never -c.extraMetadata.version=0.9.0 -c.directories.output=../alt
+          sudo rm -rf /Applications/RemoteLink.app; ditto -xk ../alt/RemoteLink-Mac-0.9.0-arm64.zip /Applications
+          mkdir -p "$RUNNER_TEMP/d"; echo '{"settings":{"updates":"auto","startHidden":true},"connections":[]}' > "$RUNNER_TEMP/d/remotelink.json"
+          v() { plutil -extract CFBundleShortVersionString raw /Applications/RemoteLink.app/Contents/Info.plist; }
+          echo "vorher $(v)"; REMOTELINK_DATA="$RUNNER_TEMP/d" /Applications/RemoteLink.app/Contents/MacOS/RemoteLink & P=$!
+          for i in $(seq 60); do [ "$(v 2>/dev/null)" != 0.9.0 ] && ! kill -0 $P 2>/dev/null && break; sleep 2; done; sleep 8
+          cat "$RUNNER_TEMP/d/fehler.log" || true; ps ax | grep -m1 "[/]Applications/RemoteLink.app/Contents/MacOS/RemoteLink"; echo "nachher $(v)"; [ "$(v)" != 0.9.0 ]; codesign --verify --deep --strict /Applications/RemoteLink.app; echo "ok Mac hat sich selbst aktualisiert"
