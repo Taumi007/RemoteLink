@@ -55,6 +55,9 @@ func askUser(_, text string, _ time.Duration) bool {
 	return os.Getenv("ASK") == "ja"
 }
 func launchApp(args ...string) error {
+	if args[0] == "--cast-source" {
+		return errors.New("nicht unterstützt")
+	}
 	log.Printf("App %q", args)
 	return nil
 }
