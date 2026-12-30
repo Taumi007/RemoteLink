@@ -15,6 +15,7 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@breezystack/lamejs": "^1.2.7",
+    "@noble/ciphers": "^2.5.0",
     "@novnc/novnc": "^1.7.0",
     "dns-packet": "^5.6.1",
     "electron-updater": "^6.8.11",
