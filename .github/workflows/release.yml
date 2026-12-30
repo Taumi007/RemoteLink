@@ -11,6 +11,7 @@ permissions:
   contents: read
 concurrency:
   group: release
+  cancel-in-progress: true # der neueste Push gewinnt
 jobs:
   version:
     if: github.ref == 'refs/heads/main'
