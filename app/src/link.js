@@ -127,6 +127,12 @@ async function askSession({ host, port }, name, onCode, onSock) {
   } catch (e) { if (slow) throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); throw e; } finally { clearTimeout(timer); sock.destroy(); }
 }
 
+// Den anderen PC bitten, diesen hier zu steuern; dort muss jemand zustimmen
+async function offer({ host, port }, name, own) {
+  const sock = tls.connect({ host, port: port || DEFAULT_PORT, rejectUnauthorized: false, minVersion: 'TLSv1.3', autoSelectFamily: true }); const f = new Framed(sock); sock.setTimeout(65000, () => sock.destroy());
+  try { await f.json(64 << 10); f.writeJSON({ type: 'offer', name, port: own }); const r = await f.json(64 << 10); if (!r.ok) throw new RemoteError(r.error, ASK[r.error] || String(r.error)); } finally { sock.destroy(); }
+}
+
 // Begrüßung lesen, ohne sich anzumelden (Version des eigenen Servers)
 function peek(host, port) {
   return new Promise((res, rej) => {
@@ -214,4 +220,4 @@ class Files {
   close() { this.sock.destroy(); }
 }
 
-module.exports = { open, askSession, openLocal, peek, Control, Files, RemoteError, deriveKey, DEFAULT_PORT };
+module.exports = { open, askSession, offer, openLocal, peek, Control, Files, RemoteError, deriveKey, DEFAULT_PORT };

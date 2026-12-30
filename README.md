@@ -19,6 +19,18 @@ Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne W
 ### Ohne Passwort, nach Rückfrage
 Unter „Dieser PC“ → „Erlaubnisse“ **Fernsteuern ohne Passwort nach Rückfrage** einschalten. Beim Verbinden dann „Ohne Passwort anfragen“ wählen. Auf dem anderen PC erscheint ein Fenster mit einer Zahl; steht auf beiden Seiten dieselbe, dort „Ja“ klicken. Die Erlaubnis gilt nur für diese Sitzung: Sie endet zehn Minuten nach dem Trennen, spätestens nach zwölf Stunden. Beim Mini-Server gibt es das nicht.
 
+### Einladungslink
+Unter „Dieser PC“ → „Jemanden einladen“ → **Einladungslink kopieren** und Windows-Rückfrage bestätigen. In der Zwischenablage liegt dann ein fertiger Text mit dem Link. Wer ihn öffnet (oder unter „Verbindungen“ → **Einladung annehmen** einfügt), steuert diesen PC ohne Passwort, auf Wunsch nur zum Zusehen.
+- Der Link gilt für ein einziges Gerät: Wer ihn zuerst öffnet, bekommt Zugriff. Danach endet die Erlaubnis nach 10 Minuten ohne Verbindung, spätestens nach 12 Stunden.
+- „Alle zurückziehen“ macht offene Links ungültig und trennt Verbindungen, die darüber laufen.
+- Es ist kein Server dazwischen, deshalb klappt es nur im gleichen Netz oder über VPN.
+- Manche Mail- und Nachrichtenprogramme machen `remotelink://` nicht anklickbar. Dann den ganzen Text einfügen.
+
+### Anfragen in beide Richtungen
+Bei Windows-PCs unter „Im Netzwerk gefunden“:
+- **Steuern anfragen**: Du möchtest den anderen PC steuern, dort muss jemand zustimmen.
+- **Um Hilfe bitten**: Der andere soll deinen PC steuern. Zuerst stimmt man dort zu, dann erscheint bei dir die Rückfrage mit der Zahl. Auf beiden PCs braucht es den normalen Server (nicht Mini) ab 1.6 und „Fernsteuern ohne Passwort nach Rückfrage“.
+
 ## Mini-Server für alte PCs (ab Windows 7, auch 32 Bit)
 Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLink-Mini-Server-…-Windows7.exe`: eine einzelne kleine Datei, mit der sich der PC fernsteuern **lässt**.
 1. Datei auf dem alten PC starten und die Windows-Rückfrage bestätigen.

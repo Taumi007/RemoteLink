@@ -157,7 +157,7 @@ func waitVersion(port int, d time.Duration) error {
 
 // launchApp startet die App des angemeldeten Benutzers mit dessen Rechten unsichtbar als
 // Videoquelle. Läuft sie schon, übernimmt das die laufende.
-func launchApp() error {
+func launchApp(args ...string) error {
 	if mini {
 		return errors.New("Mini-Server")
 	}
@@ -179,7 +179,7 @@ func launchApp() error {
 		return err
 	}
 	defer windows.DestroyEnvironmentBlock(env)
-	cl, _ := windows.UTF16PtrFromString(windows.EscapeArg(exe) + " --cast-source")
+	cl, _ := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{exe}, args...)))
 	app, _ := windows.UTF16PtrFromString(exe)
 	desk, _ := windows.UTF16PtrFromString(`winsta0\default`)
 	wd, _ := windows.UTF16PtrFromString(filepath.Dir(exe))

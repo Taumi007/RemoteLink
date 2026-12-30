@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -25,7 +26,15 @@ type grant struct {
 	conns   int
 	last    time.Time
 	created time.Time
+	// Nur bei Einladungen: gilt bis dahin und ab der ersten Benutzung nur noch für dieses Gerät
+	invite time.Time
+	ip     string
+	view   bool // nur zusehen
+	open   map[int]func()
+	next   int
 }
+
+func (x *grant) unused() bool { return !x.invite.IsZero() && x.ip == "" }
 
 type grants struct {
 	mu sync.Mutex
@@ -34,6 +43,12 @@ type grants struct {
 
 func (g *grants) sweep() {
 	for k, x := range g.m {
+		if x.unused() {
+			if time.Now().After(x.invite) {
+				delete(g.m, k)
+			}
+			continue
+		}
 		if time.Since(x.created) > sessionMax || x.conns == 0 && time.Since(x.last) > sessionIdle {
 			delete(g.m, k)
 		}
@@ -49,32 +64,93 @@ func (g *grants) add() (string, []byte) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sweep()
-	g.m[id] = &grant{key: b[16:], last: time.Now(), created: time.Now()}
+	g.m[id] = &grant{key: b[16:], last: time.Now(), created: time.Now(), open: map[int]func(){}}
 	return id, b[16:]
 }
 
-func (g *grants) key(id string) []byte {
+// invite ist eine Erlaubnis auf Vorrat, die man als Link verschicken kann.
+func (g *grants) invite(d time.Duration, view bool) (string, []byte) {
+	id, key := g.add()
+	g.mu.Lock()
+	x := g.m[id]
+	x.invite, x.view = time.Now().Add(d), view
+	g.mu.Unlock()
+	return id, key
+}
+
+func (g *grants) key(id, ip string) []byte {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.sweep()
-	if x := g.m[id]; x != nil {
+	if x := g.m[id]; x != nil && (x.ip == "" || x.ip == ip) {
 		return x.key
 	}
 	return nil
 }
 
-// use zählt eine offene Verbindung; die Rückgabe beendet sie wieder.
-func (g *grants) use(id string) func() {
+// claim bindet eine Einladung an das erste Gerät, das den Schlüssel nachgewiesen hat.
+func (g *grants) claim(id, ip string) (view, ok bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	x := g.m[id]
 	if x == nil {
+		return false, false
+	}
+	if x.unused() {
+		x.ip, x.created, x.last = ip, time.Now(), time.Now()
+		log.Printf("Einladung benutzt: %s", ip)
+	}
+	return x.view, x.ip == "" || x.ip == ip
+}
+
+// revoke zieht alle Einladungen zurück und trennt, wer darüber verbunden ist.
+func (g *grants) revoke() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	n := 0
+	for k, x := range g.m {
+		if !x.invite.IsZero() {
+			delete(g.m, k)
+			n++
+			for _, f := range x.open {
+				go f()
+			}
+		}
+	}
+	return n
+}
+
+func (g *grants) invites() (open, used int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.sweep()
+	for _, x := range g.m {
+		if x.unused() {
+			open++
+		} else if !x.invite.IsZero() {
+			used++
+		}
+	}
+	return
+}
+
+// use zählt eine offene Verbindung; die Rückgabe beendet sie wieder.
+func (g *grants) use(id string, end func()) func() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	x := g.m[id]
+	if x == nil {
+		end()
 		return func() {}
 	}
 	x.conns++
+	n := x.next
+	x.next++
+	x.open[n] = end
 	return func() {
 		g.mu.Lock()
 		x.conns--
+		delete(x.open, n)
 		x.last = time.Now()
 		g.mu.Unlock()
 	}
@@ -143,4 +219,70 @@ func (s *Server) askSession(c *frameConn, name, ip string) error {
 		return err
 	}
 	return nil
+}
+
+// inviteControl läuft über 127.0.0.1: Einladungen ausstellen und zurückziehen. Ausgestellt wird erst nach
+// Rückfrage durch den Dienst, sonst könnte jedes Programm auf dem PC heimlich Zugang verschaffen.
+func (s *Server) inviteControl(c *frameConn, h *clientHello) error {
+	if h.Op == "revoke" {
+		s.grants.revoke()
+	}
+	if h.Op != "create" {
+		open, used := s.grants.invites()
+		return c.writeJSON(map[string]any{"ok": true, "open": open, "used": used, "allowSession": s.cfg.AllowSession})
+	}
+	if h.Minutes < 1 || h.Minutes > 24*60 {
+		return errors.New("ungültige Dauer")
+	}
+	view := h.View || s.cfg.ViewOnly
+	what := "bedienen und Dateien übertragen"
+	if view {
+		what = "ansehen, aber nichts bedienen"
+	}
+	c.SetDeadline(time.Now().Add(70 * time.Second))
+	if !askUser("RemoteLink", fmt.Sprintf("Einladung zu diesem PC erstellen?\n\nWer den Link hat, kann diesen PC %s. Sie gilt %s und nur für ein Gerät im eigenen Netz oder VPN.", what, howLong(h.Minutes)), 60*time.Second) {
+		return c.writeJSON(map[string]any{"ok": false, "error": "denied"})
+	}
+	id, key := s.grants.invite(time.Duration(h.Minutes)*time.Minute, view)
+	log.Printf("Einladung erstellt, gültig %d Minuten", h.Minutes)
+	if err := c.writeJSON(map[string]any{"ok": true, "sid": id, "key": key, "view": view}); err != nil {
+		s.grants.drop(id)
+		return err
+	}
+	return nil
+}
+
+func howLong(m int) string {
+	if m >= 60 && m%60 == 0 {
+		if m == 60 {
+			return "eine Stunde"
+		}
+		return fmt.Sprintf("%d Stunden", m/60)
+	}
+	return fmt.Sprintf("%d Minuten", m)
+}
+
+// offer: Ein anderer PC bittet darum, von hier aus gesteuert zu werden. Es wird kein Schlüssel geschickt:
+// Nach dem Ja öffnet sich hier die App und fragt dort ganz normal an, mit Vergleichszahl.
+func (s *Server) offer(c *frameConn, h *clientHello, ip string) error {
+	no := func(e string) error { return c.writeJSON(map[string]any{"ok": false, "error": e}) }
+	if !s.cfg.AllowSession || mini {
+		return no("noask")
+	}
+	if h.Port < 1 || h.Port > 65535 {
+		return errors.New("ungültiger Port")
+	}
+	c.SetDeadline(time.Now().Add(60 * time.Second))
+	switch s.cast.ask(h.Name, ip, "bittet dich, es von hier aus zu steuern.\n\nAnnehmen? RemoteLink fragt dann dort nach und öffnet den Bildschirm dieses Geräts. Auf deinen eigenen PC bekommt es dadurch keinen Zugriff.") {
+	case askBusy:
+		return no("busy")
+	case askNo:
+		return no("denied")
+	}
+	b, _ := json.Marshal(map[string]any{"n": cleanName(h.Name), "h": ip, "p": h.Port})
+	if err := launchApp("--helfen=" + base64.RawURLEncoding.EncodeToString(b)); err != nil {
+		log.Printf("Hilfeanfrage: %v", err)
+		return no("RemoteLink konnte am anderen PC nicht geöffnet werden.")
+	}
+	return c.writeJSON(map[string]any{"ok": true})
 }

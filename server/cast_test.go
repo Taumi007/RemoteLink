@@ -53,24 +53,58 @@ func TestSpeakerTicket(t *testing.T) {
 func TestGrants(t *testing.T) {
 	g := grants{m: map[string]*grant{}}
 	id, key := g.add()
-	if len(key) != 32 || string(g.key(id)) != string(key) || g.key("x") != nil {
+	if len(key) != 32 || string(g.key(id, "10.0.0.1")) != string(key) || g.key("x", "10.0.0.1") != nil {
 		t.Fatal("Schlüssel")
 	}
-	done := g.use(id)
+	done := g.use(id, func() {})
 	g.m[id].last = time.Now().Add(-time.Hour)
-	if g.key(id) == nil {
+	if g.key(id, "10.0.0.1") == nil {
 		t.Fatal("offene Verbindung hält die Sitzung")
 	}
 	done()
 	g.m[id].last = time.Now().Add(-time.Hour)
-	if g.key(id) != nil {
+	if g.key(id, "10.0.0.1") != nil {
 		t.Fatal("abgelaufen")
 	}
 	id, _ = g.add()
-	g.use(id)
+	g.use(id, func() {})
 	g.m[id].created = time.Now().Add(-13 * time.Hour)
-	if g.key(id) != nil {
+	if g.key(id, "10.0.0.1") != nil {
 		t.Fatal("Höchstdauer")
+	}
+}
+
+func TestInvite(t *testing.T) {
+	g := grants{m: map[string]*grant{}}
+	id, _ := g.invite(time.Hour, true)
+	g.m[id].last = time.Now().Add(-30 * time.Minute)
+	if g.key(id, "10.0.0.2") == nil {
+		t.Fatal("unbenutzte Einladung gilt bis zum Ablauf")
+	}
+	if v, ok := g.claim(id, "10.0.0.2"); !v || !ok {
+		t.Fatal("erstes Gerät, nur zusehen")
+	}
+	if g.key(id, "10.0.0.3") != nil {
+		t.Fatal("zweites Gerät")
+	}
+	if _, ok := g.claim(id, "10.0.0.3"); ok {
+		t.Fatal("zweites Gerät gleichzeitig")
+	}
+	closed := make(chan bool, 1)
+	g.use(id, func() { closed <- true })
+	other, _ := g.add()
+	if g.revoke() != 1 || g.key(id, "10.0.0.2") != nil || g.key(other, "10.0.0.2") == nil {
+		t.Fatal("zurückziehen")
+	}
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("Verbindung nicht getrennt")
+	}
+	id, _ = g.invite(time.Hour, false)
+	g.m[id].invite = time.Now().Add(-time.Second)
+	if g.key(id, "10.0.0.2") != nil {
+		t.Fatal("abgelaufen")
 	}
 }
 

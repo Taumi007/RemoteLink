@@ -251,7 +251,7 @@ func (h *videoHub) source(wait time.Duration) bool {
 		}
 		h.mu.Unlock()
 		if start {
-			if err := launchApp(); err != nil {
+			if err := launchApp("--cast-source"); err != nil {
 				log.Printf("Video nicht möglich: %v", err)
 				h.mu.Lock()
 				h.reason = err.Error()

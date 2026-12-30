@@ -3,7 +3,7 @@
 <button data-tab="conns" aria-current="page">Verbindungen</button><button data-tab="share">Dieser PC</button><button data-tab="tv">Fernseher</button><button data-tab="help">Einrichtungshilfe</button><button data-tab="opts">Einstellungen</button><div class="ver dim" id="ver"></div></nav>
 <main>
 <div id="upd" class="box note" role="status" hidden></div><div id="srvupd" class="box note" role="status" hidden></div>
-<section id="conns"><div class="row"><h1 class="grow">Verbindungen</h1><button id="add" class="pri">Neue Verbindung</button></div>
+<section id="conns"><div class="row"><h1 class="grow">Verbindungen</h1><button id="joinb">Einladung annehmen</button><button id="add" class="pri">Neue Verbindung</button></div>
 <div class="list" id="list"></div>
 <div class="row"><h2 class="grow">Im Netzwerk gefunden</h2><button id="scan">Erneut suchen</button></div><div class="list" id="found"></div></section>
 <section id="share" hidden></section>
@@ -27,5 +27,7 @@
 <label class="f" id="fsu"><span>SSH-Benutzer (leer = wie oben)</span><input name="sshUser" autocomplete="off"></label>
 <div id="diag" class="steps" hidden></div>
 <div class="row wrap"><button type="button" id="test">Verbindung testen</button><span class="grow"></span><button type="button" id="cancel" class="flat">Abbrechen</button><button class="pri" id="ok">Speichern</button></div></form></dialog>
+<dialog id="joind"><form id="joinf"><h1>Einladung annehmen</h1><label class="f"><span>Einladungslink oder die ganze Nachricht einfügen</span><textarea id="joint" rows="4" required spellcheck="false" placeholder="remotelink://einladung/…"></textarea></label><div class="row"><span class="grow"></span><button type="button" class="flat" id="joinx">Abbrechen</button><button class="pri" id="joingo">Verbinden</button></div></form></dialog>
+<dialog id="offd"><form method="dialog"><h1 id="offt"></h1><p id="offp"></p><div class="row"><span class="grow"></span><button value="x" class="flat">Abbrechen</button><button value="ok" class="pri">Anfragen</button></div></form></dialog>
 <dialog id="pwd"><form method="dialog"><h1 id="pwt"></h1><label class="f"><span>Passwort</span><input type="password" id="pwi" required></label><label class="c" id="pwsave"><input type="checkbox" id="pwr" checked><span>Passwort auf diesem Gerät verschlüsselt speichern</span></label><div class="row"><span class="grow"></span><button value="x" class="flat" formnovalidate>Abbrechen</button><button value="ask" id="pwask" formnovalidate title="Am anderen PC muss jemand zustimmen">Ohne Passwort anfragen</button><button value="ok" class="pri" id="pwo">Verbinden</button></div></form></dialog>
 <script type="module" src="home.js"></script></body></html>

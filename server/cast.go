@@ -155,6 +155,19 @@ const (
 	askBusy
 )
 
+func cleanName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, name)
+	if r := []rune(name); len(r) > 40 {
+		name = string(r[:40])
+	}
+	return name
+}
+
 // ask fragt den Benutzer am PC, immer nur eine Frage gleichzeitig.
 func (h *castHub) ask(name, ip, text string) int {
 	h.mu.Lock()
@@ -165,15 +178,7 @@ func (h *castHub) ask(name, ip, text string) int {
 	}
 	h.asking = true
 	h.mu.Unlock()
-	name = strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return -1
-	}, name)
-	if r := []rune(name); len(r) > 40 {
-		name = string(r[:40])
-	}
+	name = cleanName(name)
 	who := ip
 	if name != "" {
 		who = "„" + name + "“ (" + ip + ")"

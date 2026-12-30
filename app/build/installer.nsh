@@ -83,3 +83,9 @@
     ${EndIf}
   !macroend
 !endif
+
+!macro customUnInstall
+  ${ifNot} ${isUpdated}
+    DeleteRegKey HKCU "Software\Classes\remotelink"
+  ${endIf}
+!macroend

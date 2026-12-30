@@ -14,7 +14,7 @@ function card(c) {
   const wake = c.macs?.length ? el('button', { class: 'flat', hidden: true, title: 'PC aus dem Standby holen (Wake-on-LAN)', onclick: guard(async () => { await call('wake', c.id); toast('Wecksignal gesendet. Der PC braucht dafür aktiviertes Wake-on-LAN.'); setTimeout(refresh, 15000); }) }, 'Aufwecken') : null;
   call('reachable', c.id).then((r) => { dot.classList.toggle('on', r); dot.title = r ? 'erreichbar' : 'nicht erreichbar'; dot.setAttribute('aria-label', dot.title); if (wake) wake.hidden = r; });
   return el('div', { class: 'item', ondblclick: () => open(c) }, dot, el('div', { class: 'grow' }, el('div', { class: 'name' }, c.name || c.host), el('div', { class: 'sub' }, `${KIND[c.type]} · ${c.host}${S.active.includes(c.id) ? ' · verbunden' : ''}`)), wake,
-    el('button', { class: 'flat', onclick: () => edit(c) }, 'Bearbeiten'), el('button', { class: 'flat danger', onclick: guard(async () => { await call('remove', c.id); refresh(); }) }, 'Löschen'), el('button', { class: 'pri', onclick: () => open(c) }, 'Verbinden'));
+    c.type === 'windows' && S.platform !== 'darwin' ? el('button', { class: 'flat', title: 'Der andere PC soll diesen hier steuern', onclick: () => offer(c) }, 'Um Hilfe bitten') : null, el('button', { class: 'flat', onclick: () => edit(c) }, 'Bearbeiten'), el('button', { class: 'flat danger', onclick: guard(async () => { await call('remove', c.id); refresh(); }) }, 'Löschen'), el('button', { class: 'pri', onclick: () => open(c) }, 'Verbinden'));
 }
 const open = guard(async (c) => {
   let r = await call('connect', c.id);
@@ -24,10 +24,17 @@ const open = guard(async (c) => {
   }
   refresh();
 });
+// Umgekehrte Richtung: Der andere soll diesen PC steuern
+const offer = guard(async (d) => {
+  const n = d.name || d.host; $('#offt').textContent = `„${n}“ um Hilfe bitten?`; $('#offp').textContent = `Wer dort sitzt, sieht dann deinen Bildschirm und kann diesen PC bedienen. Zuerst stimmt man dort zu, danach fragt Windows hier noch einmal nach und zeigt eine Zahl. Klicke nur auf „Ja“, wenn dort dieselbe Zahl steht.`; const g = $('#offd'); g.returnValue = ''; g.showModal(); await new Promise((x) => g.addEventListener('close', x, { once: true })); if (g.returnValue !== 'ok') return;
+  toast(`Warte auf Zustimmung an „${n}“ …`, 60000); await call('offer', { host: d.host, port: d.port }); toast(`„${n}“ hat angenommen. Gleich erscheint hier die Rückfrage mit der Zahl.`, 12000);
+});
+$('#joinb').onclick = () => { $('#joint').value = ''; $('#joind').showModal(); }; $('#joinx').onclick = () => $('#joind').close();
+$('#joinf').addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy($('#joingo'), 'Verbinde …', () => call('join', $('#joint').value)); $('#joind').close(); })(); });
 async function scan() {
   const f = $('#found'); f.replaceChildren(el('div', { class: 'empty' }, 'Suche läuft …'));
   const l = (await call('discover')).filter((d) => !S.connections.some((c) => c.host === d.host || c.host.toLowerCase() === d.name.toLowerCase()));
-  f.replaceChildren(...(l.length ? l.map((d) => el('div', { class: 'item' }, el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, `${KIND[d.type]} · ${d.host}`)), el('button', { onclick: () => edit({ ...d, id: undefined }) }, 'Hinzufügen'))) : [el('div', { class: 'empty' }, 'Keine weiteren Geräte gefunden. Über VPN funktioniert die Suche meist nicht: dann die IP-Adresse von Hand eintragen.')]));
+  f.replaceChildren(...(l.length ? l.map((d) => el('div', { class: 'item' }, el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, `${KIND[d.type]} · ${d.host}`)), ...(d.type === 'windows' ? [S.platform !== 'darwin' ? el('button', { class: 'flat', title: 'Der andere PC soll diesen hier steuern', onclick: () => offer(d) }, 'Um Hilfe bitten') : null, el('button', { title: 'Dort muss jemand zustimmen, ein Passwort ist nicht nötig', onclick: guard(() => call('ask-found', d)) }, 'Steuern anfragen')] : []), el('button', { onclick: () => edit({ ...d, id: undefined }) }, 'Hinzufügen'))) : [el('div', { class: 'empty' }, 'Keine weiteren Geräte gefunden. Über VPN funktioniert die Suche meist nicht: dann die IP-Adresse von Hand eintragen.')]));
 }
 
 // --- Bearbeiten ---
@@ -58,14 +65,21 @@ async function shareTab() {
   const pw = el('input', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }); const pw2 = el('input', { type: 'password', autocomplete: 'new-password', required: true }); const port = el('input', { value: s.port, inputMode: 'numeric' }); const o = s.options || {}; const box = (v) => el('input', { type: 'checkbox', checked: !!v }); const vo = box(o.viewOnly); const ask = box(o.allowAsk); const ses = box(o.allowSession); const go = el('button', { class: 'pri' }, s.installed ? 'Neues Passwort übernehmen' : 'Freigabe einschalten');
   const act = (btn, t, fn, done) => guard(async () => { await busy(btn, t, fn); toast(done); setTimeout(() => shareTab().catch(() => {}), 1500); await shareTab(); });
   const check = (i, t, h) => el('label', { class: 'c' }, i, el('span', {}, t, h ? el('br') : null, h ? el('small', { class: 'dim' }, h) : null));
-  const checks = [check(ses, 'Fernsteuern ohne Passwort nach Rückfrage', 'Auf diesem PC erscheint ein Fenster mit einer Zahl. Erst nach „Ja“ beginnt die Sitzung. Jedes Gerät im Netz kann so eine Anfrage schicken.'), check(ask, 'Fernseher dürfen anfragen', 'Startet Home Assistant die Anzeige, fragt dieser PC vorher nach. Ohne Haken wird das abgelehnt.'), check(vo, 'Nur zuschauen erlauben (keine Maus, Tastatur und Dateien)')];
+  const checks = [check(ses, 'Fernsteuern ohne Passwort nach Rückfrage', 'Auf diesem PC erscheint ein Fenster mit einer Zahl. Erst nach „Ja“ beginnt die Sitzung. Jedes Gerät im Netz kann so eine Anfrage schicken, auch umgekehrt: dass du dessen Bildschirm steuern sollst.'), check(ask, 'Fernseher dürfen anfragen', 'Startet Home Assistant die Anzeige, fragt dieser PC vorher nach. Ohne Haken wird das abgelehnt.'), check(vo, 'Nur zuschauen erlauben (keine Maus, Tastatur und Dateien)')];
   const flags = () => ({ viewOnly: vo.checked, allowAsk: ask.checked, allowSession: ses.checked });
   if (s.installed && s.options) { const sv = el('button', { class: 'pri' }, 'Übernehmen'); sv.onclick = act(sv, 'Wird übernommen …', () => call('share-configure', flags()), 'Einstellungen übernommen.'); kids.push(el('div', { class: 'box' }, el('h2', {}, 'Erlaubnisse'), ...checks, el('div', { class: 'row' }, sv, el('span', { class: 'dim' }, 'Das Passwort bleibt gleich.')))); }
+  if (s.answering && !s.outdated) kids.push(await inviteBox());
   const f = el('form', { class: 'box' }, el('h2', {}, s.installed ? 'Passwort ändern' : 'Einschalten'), el('p', { class: 'dim' }, 'Mit diesem Passwort kann man den PC im lokalen Netz oder über VPN voll bedienen, auch am Sperrbildschirm. Mindestens 8 Zeichen, am besten ein ganzer Satz.'), el('label', { class: 'f' }, el('span', {}, 'Passwort'), pw), el('label', { class: 'f' }, el('span', {}, 'Passwort wiederholen'), pw2), el('label', { class: 'f' }, el('span', {}, 'Port (nur bei Bedarf ändern)'), port), ...(s.installed ? [] : checks), el('div', { class: 'row' }, go));
   f.addEventListener('submit', (e) => { e.preventDefault(); if (pw.value !== pw2.value) { toast('Die beiden Passwörter sind verschieden.'); return; } act(go, 'Wird eingerichtet …', () => call('share-install', { password: pw.value, port: port.value, ...flags() }), 'Fertig. Dieser PC ist jetzt freigegeben.')(); });
   kids.push(f);
   if (s.installed) { const u = el('button', {}, 'Server aktualisieren / neu starten'); u.onclick = act(u, 'Läuft …', () => call('share-update'), 'Server läuft in der aktuellen Version.'); const r = el('button', { class: 'danger' }, 'Freigabe entfernen'); r.onclick = act(r, 'Läuft …', () => call('share-uninstall'), 'Erledigt.'); kids.push(el('div', { class: 'row' }, u, r)); }
   b.replaceChildren(...kids);
+}
+async function inviteBox() {
+  const time = el('select', { 'aria-label': 'Gültig für' }, ...[[15, '15 Minuten'], [60, '1 Stunde'], [480, '8 Stunden'], [1440, '24 Stunden']].map(([v, t]) => el('option', { value: v }, t))); time.value = '60'; const view = el('input', { type: 'checkbox' }); const go = el('button', { class: 'pri' }, 'Einladungslink kopieren'); const rev = el('button', { class: 'flat danger' }, 'Alle zurückziehen'); const st = el('span', { class: 'dim grow' });
+  const draw = async () => { const r = await call('invite-status').catch(() => null); if (!r) return; rev.hidden = !(r.open + r.used); st.textContent = [r.open && `${r.open} offen`, r.used && `${r.used} angenommen`].filter(Boolean).join(', '); };
+  go.onclick = guard(async () => { await busy(go, 'Bitte bestätigen …', () => call('invite', { minutes: Number(time.value), view: view.checked })); toast('Einladung kopiert. Füge sie in eine Nachricht ein.'); await draw(); }); rev.onclick = guard(async () => { await call('invite-revoke'); toast('Einladungen zurückgezogen, Verbindungen darüber sind getrennt.'); await draw(); }); await draw();
+  return el('div', { class: 'box', id: 'invite' }, el('h2', {}, 'Jemanden einladen'), el('p', { class: 'dim' }, 'Der Link öffnet RemoteLink auf dem anderen Gerät und verbindet es ohne Passwort mit diesem PC. Er gilt für ein einziges Gerät und nur im gleichen Netz oder über VPN. Wer ihn zuerst öffnet, bekommt Zugriff, also nur direkt an die richtige Person schicken.'), el('label', { class: 'f' }, el('span', {}, 'Muss angenommen werden innerhalb von'), time), el('label', { class: 'c' }, view, el('span', {}, 'Nur zusehen lassen')), el('div', { class: 'row' }, go, st, rev));
 }
 // --- Fernseher ---
 async function tvTab() {

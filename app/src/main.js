@@ -5,7 +5,7 @@ const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
 const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
-const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
+const invite = require('./invite'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
 for (const f of ['disable-component-update', 'disable-background-networking', 'no-pings']) app.commandLine.appendSwitch(f);
@@ -52,6 +52,25 @@ async function connect(id, password, ask = false) {
   store.patch(id, { lastUsed: Date.now() }); openWindow(s, c.monitor || ''); return { ok: true };
 }
 
+// Sitzung mit einem Gerät, das nicht gespeichert wird: gefundener PC (mit Rückfrage dort) oder Einladung
+function openGuest({ name, host, port }, token = null) {
+  const id = `gast:${host}:${port}`; const old = [...sessions.values()].find((s) => s.conn.id === id); if (old) old.close();
+  // Zwischenablage erst auf Wunsch teilen: Hinter einem Link kann ein fremdes Gerät stecken
+  const s = new Session({ id, type: 'windows', name, host, port, ...(token ? { clipboard: false } : {}) }, '', (x) => { for (const w of [...x.windows]) if (!w.isDestroyed()) w.destroy(); sessions.delete(x.id); }, true, token); sessions.set(s.id, s); openWindow(s, '');
+}
+let joining = false;
+async function join(text) {
+  if (joining) return; joining = true;
+  try {
+    const i = invite.parse(text); const box = (o) => (home && home.isVisible() ? dialog.showMessageBox(home, o) : dialog.showMessageBox(o));
+    const r = await box({ type: 'question', title: 'Einladung', message: `Einladung von „${i.name}“ annehmen?`, detail: `RemoteLink öffnet den Bildschirm dieses PCs (${i.hosts[0]})${i.view ? ' zum Ansehen' : ''}. Nimm nur Einladungen an, die du erwartest.`, buttons: ['Verbinden', 'Abbrechen'], defaultId: 0, cancelId: 1, noLink: true }); if (r.response !== 0) return;
+    openGuest({ name: i.name, host: await invite.reach(i), port: i.port }, i.token);
+  } finally { joining = false; }
+}
+const linkIn = (argv) => argv.find((a) => a.startsWith(invite.PREFIX)) || invite.helpArg(argv);
+const joinArgs = (argv) => { const l = linkIn(argv); return (typeof l === 'string' ? join(l) : Promise.resolve().then(() => openGuest(l))).catch((e) => dialog.showMessageBox({ type: 'warning', title: 'Einladung', message: e.message, noLink: true })); };
+app.on('open-url', (e, url) => { e.preventDefault(); app.whenReady().then(() => joinArgs([url])); });
+
 // Ältere Versionen kannten nur „automatisch suchen“ an oder aus
 const updateMode = () => store.settings().updates || (store.settings().autoUpdate === false ? 'off' : 'notify');
 const view = () => ({ ...store.settings(), features: features.get(), updates: updateMode(), stay: store.settings().stay !== false, autostart: !!store.settings().autostart });
@@ -81,6 +100,9 @@ H('remove', async (id) => {
 });
 H('connect', (id, pw, ask) => connect(id, pw, ask === true));
 H('discover', () => net.discover());
+H('ask-found', (d) => openGuest({ name: String(d.name), host: String(d.host), port: Number(d.port) || 5980 })); H('offer', (d) => invite.offer({ host: String(d.host), port: Number(d.port) || 5980 }));
+H('invite', async (o) => { const { link, view } = await invite.create(o); const t = `Einladung zu „${require('os').hostname()}“ ${view ? '(nur ansehen)' : '(fernsteuern)'}\n${link}\n\nLink öffnen oder in RemoteLink unter „Einladung annehmen“ einfügen. Gilt einmal, nur im gleichen Netz oder über VPN.`; clipboard.writeText(t); return link; });
+H('invite-status', () => invite.status()); H('invite-revoke', () => invite.revoke()); H('join', (t) => join(t));
 H('diagnose', (c) => { const pw = c.password !== undefined ? c.password : store.password(c.id); return net.diagnose(c, pw, async () => { (await Ssh.connect(sshTarget(c, pw))).close(); }); });
 H('reachable', async (id) => { const c = store.get(id); if (!c) return false; return net.tcp(c.host, net.portOf(c), 2500).then((s) => { s.destroy(); return true; }, () => false); });
 H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length) throw new Error('Dafür muss einmal eine Verbindung zu diesem PC bestanden haben.'); await net.wake(c.macs); });
@@ -105,7 +127,7 @@ H('copy', (t) => clipboard.writeText(String(t)));
 S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask }; });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
-S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); });
+S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
 S('clip-sync', ({ session: s }) => { if (!s.own && !(s.ssh && !s.ssh.closed && s.conn.type === 'mac')) { s.lastClip = null; s.pushClip(); } });
@@ -137,7 +159,7 @@ ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); cons
 ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.win.webContents === e.sender) i.session.closeChan(id); });
 
 app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
-app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else showHome(); }); app.on('activate', showHome);
+app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else if (linkIn(argv)) joinArgs(argv); else showHome(); }); app.on('activate', showHome);
 app.on('window-all-closed', () => { if (!isMac && !tray.active()) app.quit(); });
 app.whenReady().then(() => {
   // Rechtschreibprüfung aus: sonst lädt Chromium Wörterbücher von Google-Servern
@@ -149,8 +171,8 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
   ui.serve(session.defaultSession); source.init(); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
   const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
-  if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
-  applyAutostart();
+  if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
+  applyAutostart(); if (app.isPackaged) app.setAsDefaultProtocolClient('remotelink');
   if (app.isPackaged) share.autoUpdate();
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => {

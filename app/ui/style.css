@@ -16,7 +16,7 @@ button.flat { background: none; border-color: transparent; }
 button.flat:hover:not(:disabled) { background: var(--raise); border-color: transparent; }
 button.danger { color: var(--bad); }
 :focus-visible { outline: 2px solid var(--acc); outline-offset: 1px; }
-input:not([type=checkbox]):not([type=radio]), select { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; width: 100%; -webkit-user-select: text; user-select: text; }
+input:not([type=checkbox]):not([type=radio]), select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; width: 100%; -webkit-user-select: text; user-select: text; }
 select { background: var(--raise); }
 input[type=checkbox], input[type=radio] { accent-color: var(--acc); width: 16px; height: 16px; margin: 0; flex: none; }
 h1 { font-size: 21px; margin: 0; font-weight: 650; } h2 { font-size: 15px; margin: 0; font-weight: 650; } p { margin: 0; }
@@ -72,3 +72,4 @@ ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .sub.live { color: var(--ok); white-space: normal; } #pwd .row { flex-wrap: wrap; }
 body.mini { padding: 14px; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line); } body.mini .list { overflow: auto; flex: 1; align-content: start; } body.mini .item { padding: 9px 10px; gap: 9px; flex-wrap: wrap; } body.mini .item button { padding: 4px 10px; } body.mini .item .grow { min-width: 120px; }
 details > summary { font-weight: 650; } details[open] > summary { margin-bottom: 10px; } details.box form:not(.row) { display: grid; gap: 12px; }
+textarea { resize: vertical; } #found .item, #list .item { flex-wrap: wrap; }

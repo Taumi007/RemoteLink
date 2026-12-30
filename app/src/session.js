@@ -6,8 +6,8 @@ const norm = (t) => t.replace(/\r\n/g, '\n');
 
 // Eine Sitzung = ein Zielgerät; mehrere Fenster (Monitore) teilen sie sich.
 class Session {
-  constructor(conn, password, onEnd, ask = false) {
-    this.ask = ask; this.token = null;
+  constructor(conn, password, onEnd, ask = false, token = null) {
+    this.ask = ask; this.token = token;
     this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
     this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
   }

@@ -54,7 +54,10 @@ func askUser(_, text string, _ time.Duration) bool {
 	log.Print(text)
 	return os.Getenv("ASK") == "ja"
 }
-func launchApp() error        { return errors.New("nicht unterstützt") }
+func launchApp(args ...string) error {
+	log.Printf("App %q", args)
+	return nil
+}
 func selfUpdate(string) error { return errors.New("nicht unterstützt") }
 
 const testSpeaker = true

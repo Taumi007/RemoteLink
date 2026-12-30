@@ -282,6 +282,10 @@ type clientHello struct {
 	SID     string `json:"sid"`     // Sitzung ohne Passwort
 	Name    string `json:"name"`    // Name des anfragenden Geräts bei "ask"
 	Version string `json:"version"` // gewünschte Serverversion bei "update"
+	Op      string `json:"op"`      // bei "invite": create, revoke oder leer
+	Minutes int    `json:"minutes"`
+	View    bool   `json:"view"`
+	Port    int    `json:"port"` // eigener Port bei "offer"
 }
 
 func (s *Server) handle(raw net.Conn, tc *tls.Config) {
@@ -323,7 +327,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	nonce := make([]byte, 32)
 	rand.Read(nonce)
 	hn, _ := os.Hostname()
-	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce, "ask": s.cfg.AllowSession}); err != nil {
+	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce, "ask": s.cfg.AllowSession, "offer": s.cfg.AllowSession && !mini}); err != nil {
 		return
 	}
 	var h clientHello
@@ -332,11 +336,17 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	// Programme auf diesem PC dürfen den eigenen Bildschirm auf einen Fernseher schicken. Webseiten im
 	// Browser kommen hier nicht hin, weil sie dieses Protokoll nicht sprechen können.
-	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" {
+	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" || h.Type == "invite" {
 		if !ip.IsLoopback() {
 			return
 		}
 		switch h.Type {
+		case "invite":
+			release()
+			if err := s.inviteControl(c, &h); err != nil {
+				log.Printf("Einladung: %v", err)
+			}
+			return
 		case "cast-source":
 			release()
 			if c.writeJSON(map[string]any{"ok": true}) != nil {
@@ -386,13 +396,20 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		}
 		return
 	}
+	if h.Type == "offer" {
+		release()
+		if err := s.offer(c, &h, host); err != nil {
+			log.Printf("Angebot von %s: %v", host, err)
+		}
+		return
+	}
 	if d := s.guard.blocked(host); d > 0 {
 		c.writeJSON(map[string]any{"ok": false, "error": "blocked", "wait": int(d.Seconds()) + 1})
 		return
 	}
 	key := s.cfg.Key
 	if h.SID != "" {
-		if key = s.grants.key(h.SID); key == nil {
+		if key = s.grants.key(h.SID, host); key == nil {
 			c.writeJSON(map[string]any{"ok": false, "error": "session"})
 			return
 		}
@@ -406,11 +423,18 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	s.guard.result(host, true)
 	release()
+	viewOnly := s.cfg.ViewOnly
 	if h.SID != "" {
-		defer s.grants.use(h.SID)()
+		view, ok := s.grants.claim(h.SID, host)
+		if !ok {
+			c.writeJSON(map[string]any{"ok": false, "error": "session"})
+			return
+		}
+		viewOnly = viewOnly || view
+		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": s.cfg.ViewOnly, "service": isService()}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService()}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -420,11 +444,11 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	var err error
 	switch h.Type {
 	case "screen":
-		err = serveScreen(c, h.Monitor, s.cfg.ViewOnly, false)
+		err = serveScreen(c, h.Monitor, viewOnly, false)
 	case "control":
-		err = serveControl(c, s.cfg.ViewOnly)
+		err = serveControl(c, viewOnly)
 	case "files":
-		if s.cfg.ViewOnly {
+		if viewOnly {
 			c.writeJSON(map[string]any{"ok": false, "error": "Dieser PC erlaubt nur Zuschauen."})
 			return
 		}
