@@ -209,7 +209,10 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 }
 
 func (s *screenSession) writer(cap Capturer, w, h int) error {
-	const interval = 33 * time.Millisecond
+	interval := 33 * time.Millisecond
+	if mini { // alte PCs schonen
+		interval = 80 * time.Millisecond
+	}
 	var prev []byte
 	cw, ch := w, h
 	var lossy []bool

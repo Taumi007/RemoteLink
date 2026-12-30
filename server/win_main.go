@@ -51,7 +51,12 @@ func openLog(path string) {
 }
 
 func main() {
-	pSetDpiCtx.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2: immer echte Bildpunkte
+	// Immer echte Bildpunkte: PER_MONITOR_AWARE_V2, unter Windows 7 die ältere Variante
+	if pSetDpiCtx.Find() == nil {
+		pSetDpiCtx.Call(^uintptr(3))
+	} else {
+		pSetDpiAware.Call()
+	}
 	cmd := ""
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
@@ -64,6 +69,9 @@ func main() {
 	case "agent":
 		asAgent = true
 		openLog(filepath.Join(dataDir(), "server.log"))
+		if mini { // Musik und andere Programme auf dem alten PC haben Vorrang
+			windows.SetPriorityClass(windows.CurrentProcess(), windows.BELOW_NORMAL_PRIORITY_CLASS)
+		}
 		err = runServer(filepath.Join(dataDir(), "server.json"))
 	case "run":
 		err = runServer(os.Args[2])
@@ -82,7 +90,7 @@ func main() {
 			os.WriteFile(os.Args[3], []byte(msg), 0o600)
 		}
 	default:
-		err = errors.New("Bitte über die App RemoteLink einrichten.")
+		err = setup()
 	}
 	if err != nil {
 		log.Print(err)
@@ -301,6 +309,16 @@ func stopService(m *mgr.Mgr) (*mgr.Service, error) {
 	return s, nil
 }
 
+func running(m *mgr.Mgr, name string) bool {
+	s, err := m.OpenService(name)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	q, err := s.Query()
+	return err == nil && q.State == svc.Running
+}
+
 func install(cfgPath string) error {
 	// "-" = Aktualisierung mit vorhandenem Passwort
 	src := cfgPath
@@ -375,6 +393,10 @@ func install(cfgPath string) error {
 	for _, p := range []string{"TCP", "UDP"} {
 		if err := run("netsh.exe", "advfirewall", "firewall", "add", "rule", "name="+fwRule, "dir=in", "action=allow",
 			"program="+dst, "protocol="+p, fmt.Sprintf("localport=%d", cfg.Port), "profile=any", nets); err != nil {
+			if !running(m, "MpsSvc") { // Windows-Firewall ist abgeschaltet
+				log.Print(err)
+				break
+			}
 			return fmt.Errorf("Firewall-Regel: %w", err)
 		}
 	}

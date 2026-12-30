@@ -41,6 +41,8 @@ var (
 	pGetObject           = gdi32.NewProc("GetObjectW")
 	pGdiFlush            = gdi32.NewProc("GdiFlush")
 	pSetExecState        = kernel32.NewProc("SetThreadExecutionState")
+	pSetDpiAware         = user32.NewProc("SetProcessDPIAware")
+	pDwmEnabled          = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmIsCompositionEnabled")
 )
 
 type winRect struct{ L, T, R, B int32 }
@@ -273,7 +275,11 @@ func (c *winCapturer) Grab() (w, h int, pix []byte, err error) {
 		}
 		defer pReleaseDC.Call(0, dc)
 		// SRCCOPY|CAPTUREBLT: auch halbtransparente Fenster
-		ok, _, e := pBitBlt.Call(c.d.dc, 0, 0, uintptr(a.W), uintptr(a.H), dc, uintptr(a.X), uintptr(a.Y), 0x00CC0020|0x40000000)
+		rop := uintptr(0x00CC0020 | 0x40000000)
+		if mini && composited() {
+			rop = 0x00CC0020 // Aero liefert sie ohnehin; CAPTUREBLT ließe dort den Mauszeiger flackern
+		}
+		ok, _, e := pBitBlt.Call(c.d.dc, 0, 0, uintptr(a.W), uintptr(a.H), dc, uintptr(a.X), uintptr(a.Y), rop)
 		if ok == 0 {
 			c.desk.last = time.Time{}
 			err = e
@@ -283,6 +289,15 @@ func (c *winCapturer) Grab() (w, h int, pix []byte, err error) {
 		w, h, pix = a.W, a.H, c.d.pix
 	})
 	return
+}
+
+func composited() bool {
+	var on int32
+	if pDwmEnabled.Find() != nil {
+		return false
+	}
+	r, _, _ := pDwmEnabled.Call(uintptr(unsafe.Pointer(&on)))
+	return r == 0 && on != 0
 }
 
 type cursorInfo struct {

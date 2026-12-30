@@ -14,6 +14,16 @@ RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Vers
 2. Passwort festlegen (mindestens 8 Zeichen) → **Freigabe einschalten** → Windows-Rückfrage bestätigen.
 3. Der Server startet ab jetzt mit Windows, auch vor der Anmeldung.
 
+## Mini-Server für alte PCs (ab Windows 7, auch 32 Bit)
+Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLink-Mini-Server-…-Windows7.exe`: eine einzelne kleine Datei, mit der sich der PC fernsteuern **lässt**.
+1. Datei auf dem alten PC starten und die Windows-Rückfrage bestätigen.
+2. Passwort zweimal eingeben → **Freigabe einschalten**. Das Fenster zeigt danach die Adresse des PCs.
+3. In RemoteLink auf deinem PC wie jeden anderen Windows-PC verbinden.
+
+Bild, Maus, Tastatur, Zwischenablage und Dateiübertragung funktionieren wie beim normalen Server. Er arbeitet mit niedriger Priorität und weniger Bildern pro Sekunde, damit andere Programme Vorrang haben. Ton wird nicht übertragen. Der Mini-Server aktualisiert sich nicht selbst: neue Datei starten → **Aktualisieren**. Entfernen geht im selben Fenster.
+
+Windows 7 bekommt keine Sicherheitsupdates mehr. Solche PCs nur im eigenen Netz betreiben und nie direkt aus dem Internet erreichbar machen.
+
 ## Einen Mac freigeben
 Systemeinstellungen → Allgemein → Teilen:
 - **Bildschirmfreigabe** einschalten, unter (i) deinen Benutzer erlauben.

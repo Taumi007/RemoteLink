@@ -281,7 +281,8 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	default:
 		return
 	}
-	release := sync.OnceFunc(func() { <-s.preAu })
+	var once sync.Once
+	release := func() { once.Do(func() { <-s.preAu }) }
 	defer release()
 	if t, ok := raw.(*net.TCPConn); ok {
 		t.SetNoDelay(true)

@@ -1,12 +1,12 @@
 // Gegen den echten Windows-Server (hier unter Wine) mit offenem Notepad: node test/e2e-windows.js <port> <zielordner> <ablage>
 const { launch, until } = require('./e2e-lib'); const assert = require('assert'); const fs = require('fs'); const path = require('path');
-const [,, port, remote, out] = process.argv;
+const [,, port, remote, out, password = 'geheim'] = process.argv;
 (async () => {
   const t = await launch([{ id: 'w', type: 'windows', name: 'Büro-PC', host: '127.0.0.1', port: +port }]);
   assert(await t.home.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 24, 28)'), 'Start ist dunkel'); await t.home.screenshot({ path: path.join(out, 'home.png') });
   await t.home.click('[data-tab=opts]'); await t.home.selectOption('#theme', 'light'); await until(() => t.home.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(245, 245, 243)'), 'hell'); await t.home.selectOption('#theme', 'dark'); await until(() => t.home.evaluate(() => getComputedStyle(document.body).backgroundColor === 'rgb(22, 24, 28)'), 'dunkel'); console.log('ok Dunkel/Hell');
   const clip = { get: () => t.app.evaluate(({ clipboard }) => clipboard.readText()), set: (x) => t.app.evaluate(({ clipboard }, y) => clipboard.writeText(y), x) };
-  await clip.set('Start'); const w = await t.open('w', 'geheim'); await w.waitForTimeout(1200); await w.screenshot({ path: path.join(out, 'win1.png') });
+  await clip.set('Start'); const w = await t.open('w', password); await w.waitForTimeout(1200); await w.screenshot({ path: path.join(out, 'win1.png') });
   const px = () => w.evaluate(() => { const c = document.querySelector('#screen canvas'); const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 400) if (d[i] > 240) n++; return n; }); assert(await px() > 50, 'Notepad ist im Bild'); console.log('ok Bild');
   const box = await w.locator('#screen canvas').boundingBox(); await w.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3); await w.waitForTimeout(400);
   const text = 'Hallo Welt 123 äöüß ÄÖÜ @€[]{}\\|~ é';

@@ -27,10 +27,11 @@ type Input interface {
 	ReleaseAll()
 }
 
+// INPUT: mouseIn ist das größte Mitglied der Union und gibt Größe und Ausrichtung
+// für 32 Bit (28 Byte) und 64 Bit (40 Byte) richtig vor.
 type inputEv struct {
 	Type uint32
-	_    uint32
-	U    [32]byte
+	U    mouseIn
 }
 type mouseIn struct {
 	Dx, Dy            int32
@@ -81,7 +82,7 @@ func (in *winInput) send(ev ...inputEv) {
 
 func mouseEv(m mouseIn) inputEv {
 	e := inputEv{Type: 0}
-	*(*mouseIn)(unsafe.Pointer(&e.U)) = m
+	e.U = m
 	return e
 }
 func keyEv(k keyIn) inputEv {
