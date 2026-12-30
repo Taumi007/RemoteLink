@@ -7,7 +7,7 @@ Fernsteuerung für Windows-PCs und Macs im eigenen Netz oder über VPN. Kein Kon
 2. Alternative ohne Installation: ZIP entpacken und `RemoteLink.exe` starten.
 
 ## Updates
-RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Version (abschaltbar unter Einstellungen). Installiert wird erst nach Klick. Die portable Version und der Mac öffnen stattdessen die Download-Seite.
+RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Version. Unter Einstellungen → Updates wählst du: automatisch im Hintergrund installieren (nur wenn keine Verbindung offen ist und du RemoteLink nicht benutzt), nur Bescheid geben oder nicht suchen. Die portable Version und der Mac öffnen stattdessen die Download-Seite.
 
 Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne Windows-Rückfrage: Er lädt seine neue Fassung direkt von GitHub, prüft sie und holt bei Problemen die alte zurück. Während jemand verbunden ist, wartet er. Server bis Version 1.2 brauchen dafür einmalig noch den Knopf „Aktualisieren“.
 
@@ -15,6 +15,9 @@ Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne W
 1. Auf diesem PC RemoteLink öffnen → **Dieser PC**.
 2. Passwort festlegen (mindestens 8 Zeichen) → **Freigabe einschalten** → Windows-Rückfrage bestätigen.
 3. Der Server startet ab jetzt mit Windows, auch vor der Anmeldung.
+
+### Ohne Passwort, nach Rückfrage
+Unter „Dieser PC“ → „Erlaubnisse“ **Fernsteuern ohne Passwort nach Rückfrage** einschalten. Beim Verbinden dann „Ohne Passwort anfragen“ wählen. Auf dem anderen PC erscheint ein Fenster mit einer Zahl; steht auf beiden Seiten dieselbe, dort „Ja“ klicken. Die Erlaubnis gilt nur für diese Sitzung: Sie endet zehn Minuten nach dem Trennen, spätestens nach zwölf Stunden. Beim Mini-Server gibt es das nicht.
 
 ## Mini-Server für alte PCs (ab Windows 7, auch 32 Bit)
 Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLink-Mini-Server-…-Windows7.exe`: eine einzelne kleine Datei, mit der sich der PC fernsteuern **lässt**.
@@ -49,7 +52,13 @@ Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert wer
 - Das Bild läuft direkt vom PC zum Fernseher, nicht über Home Assistant. Der Fernseher muss den PC auf Port 5980 (TCP) erreichen; bei getrennten Netzen braucht der Router dafür eine Regel.
 - Startet Home Assistant die Anzeige selbst, fragt der PC vorher nach. Das muss unter „Dieser PC“ mit „Fernseher dürfen anfragen“ eingeschaltet sein. Beim Mini-Server gibt es diese Möglichkeit nicht.
 - Bild und Ton kommen als H.264-Video. Ton, Auflösung, Bilder pro Sekunde und Qualität stellst du unter **Fernseher** ein.
+- **Ton auf Sonos:** unter „Ton“ einen Lautsprecher wählen (die Integration muss das unterstützen). Der PC ist dabei stumm. Sonos puffert einige Sekunden, für Videos passt der Ton deshalb nicht zum Bild.
+- Unter dem Fernseher steht, wie viele Bilder pro Sekunde PC und Fernseher schaffen. Kommt einer dauerhaft nicht mit, wird das Bild automatisch auf 720p und dann 540p verkleinert.
 - Einfache Einzelbilder ohne Ton gibt es beim Mini-Server, bei „Alle Monitore“, bei gesperrtem PC und wenn dort niemand angemeldet oder RemoteLink nicht installiert ist (portable Version: nur solange sie läuft).
+
+## Infobereich und Funktionen
+- RemoteLink läuft nach dem Schließen im Infobereich weiter. Ein Klick auf das Symbol öffnet ein kleines Fenster, um schnell auf einen Fernseher zu zeigen; mit der rechten Maustaste beenden. Beides und der Start beim Anmelden lassen sich in den Einstellungen ändern.
+- Im Setup und unter Einstellungen → Funktionen wählst du, was RemoteLink anzeigt: Freigabe, Dateien, Fernseher, Sonos, Infobereich.
 
 ## Bedienung
 - Vollbild: Strg+Alt+Enter. Die Leiste erscheint, wenn die Maus den oberen Rand berührt.
