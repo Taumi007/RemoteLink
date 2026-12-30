@@ -48,6 +48,7 @@ type fake struct {
 	mon  string
 	w, h int
 	n    int
+	cur  bool
 }
 
 func askUser(_, text string, _ time.Duration) bool {
@@ -78,7 +79,15 @@ func (f *fake) Select(m string) {
 func (f *fake) Origin() (int, int) { return 0, 0 }
 func (f *fake) Close()             {}
 func (f *fake) Cursor() (*CursorImg, bool) {
-	return nil, false
+	if os.Getenv("CURSOR") == "" || f.cur {
+		return nil, false
+	}
+	f.cur = true
+	c := &CursorImg{W: 64, H: 64, HotX: 10, HotY: 4, Pix: make([]byte, 64*64*4), Mask: make([]byte, 8*64)}
+	for i := range c.Mask {
+		c.Mask[i] = 255
+	}
+	return c, true
 }
 func (f *fake) Grab() (int, int, []byte, error) {
 	f.n++

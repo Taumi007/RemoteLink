@@ -1,3 +1,4 @@
+import { hookCursor } from './cursor.js';
 import { tvList, soundSelect, linkRow } from './tv.js';
 import RFB from './novnc/core/rfb.js';
 import { $, el, toast, size } from './dom.js';
@@ -59,6 +60,7 @@ function region(d) {
   return { x, y, w: Math.max(1, Math.min(Math.round(m.w), d.width - x)), h: Math.max(1, Math.min(Math.round(m.h), d.height - y)) };
 }
 function hookView(r) {
+  const cursor = hookCursor(r);
   r._updateClip = function clip() {
     const d = this._display; const g = region(d);
     if (!g) { if (d.clipViewport) d.clipViewport = false; else d.viewportChangeSize(); return; }
@@ -69,6 +71,7 @@ function hookView(r) {
     const d = this._display; const g = region(d) || { w: d.width, h: d.height }; if (!g.w || !g.h) return; const s = $('#scale').value;
     // 100 % heißt: 1 Bildpunkt dort = 1 Bildpunkt hier, auch bei 125 % oder 150 % Windows-Skalierung
     if (s === 'fit') { const b = this._screen.getBoundingClientRect(); this._screen.style.overflow = 'hidden'; d.scale = Math.min(b.width / g.w, b.height / g.h); } else { this._screen.style.overflow = 'auto'; d.scale = Number(s) / window.devicePixelRatio; }
+    cursor();
   };
   const orig = r._handleExtendedDesktopSize;
   r._handleExtendedDesktopSize = function eds() {
