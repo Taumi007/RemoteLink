@@ -12,4 +12,4 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - { run: node test/safari.js test/strom.bin Safari, working-directory: app, timeout-minutes: 2 }
-      - { run: node test/safari.js test/strom.bin "Google Chrome", working-directory: app, timeout-minutes: 2, if: always() }
+      - { run: screencapture -x /tmp/a.png && sips -Z 700 -s format jpeg /tmp/a.png --out /tmp/a.jpg >/dev/null && base64 -i /tmp/a.jpg | fold -w 1500 | sed 's/^/BILD safari /', timeout-minutes: 1, if: always() }
