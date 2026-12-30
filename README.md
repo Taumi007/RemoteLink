@@ -7,7 +7,9 @@ Fernsteuerung für Windows-PCs und Macs im eigenen Netz oder über VPN. Kein Kon
 2. Alternative ohne Installation: ZIP entpacken und `RemoteLink.exe` starten.
 
 ## Updates
-RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Version (abschaltbar unter Einstellungen). Installiert wird erst nach Klick. Die portable Version und der Mac öffnen stattdessen die Download-Seite. Läuft auf dem PC auch der Server, bietet RemoteLink danach an, ihn ebenfalls zu aktualisieren.
+RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Version (abschaltbar unter Einstellungen). Installiert wird erst nach Klick. Die portable Version und der Mac öffnen stattdessen die Download-Seite.
+
+Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne Windows-Rückfrage: Er lädt seine neue Fassung direkt von GitHub, prüft sie und holt bei Problemen die alte zurück. Während jemand verbunden ist, wartet er. Server bis Version 1.2 brauchen dafür einmalig noch den Knopf „Aktualisieren“.
 
 ## Einen Windows-PC freigeben
 1. Auf diesem PC RemoteLink öffnen → **Dieser PC**.
@@ -46,7 +48,8 @@ Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert wer
 - Einen anderen PC zeigen: mit ihm verbinden, dann Optionen → „Auf Fernseher zeigen“. Auch der Mini-Server kann das.
 - Das Bild läuft direkt vom PC zum Fernseher, nicht über Home Assistant. Der Fernseher muss den PC auf Port 5980 (TCP) erreichen; bei getrennten Netzen braucht der Router dafür eine Regel.
 - Startet Home Assistant die Anzeige selbst, fragt der PC vorher nach. Das muss unter „Dieser PC“ mit „Fernseher dürfen anfragen“ eingeschaltet sein. Beim Mini-Server gibt es diese Möglichkeit nicht.
-- Übertragen wird nur das Bild, kein Ton.
+- Bild und Ton kommen als H.264-Video. Ton, Auflösung, Bilder pro Sekunde und Qualität stellst du unter **Fernseher** ein.
+- Einfache Einzelbilder ohne Ton gibt es beim Mini-Server, bei „Alle Monitore“, bei gesperrtem PC und wenn dort niemand angemeldet oder RemoteLink nicht installiert ist (portable Version: nur solange sie läuft).
 
 ## Bedienung
 - Vollbild: Strg+Alt+Enter. Die Leiste erscheint, wenn die Maus den oberen Rand berührt.
