@@ -1,6 +1,6 @@
 // Spielt einen aufgezeichneten Strom in Echtzeit an einen echten Browser und liest dessen Messwerte.
 // node test/safari.js <Aufnahme> <Safari|Google Chrome> [Suchtext für die Adresse]
-const http = require('http'); const fs = require('fs'); const path = require('path'); const crypto = require('crypto'); const { execFileSync } = require('child_process');
+const http = require('http'); const fs = require('fs'); const path = require('path'); const crypto = require('crypto'); const { spawn } = require('child_process');
 const rec = fs.readFileSync(process.argv[2]); const browser = process.argv[3]; const dir = path.join(__dirname, '../../server/cast'); const msgs = [];
 for (let o = 0; o < rec.length;) { const ms = rec.readUInt32BE(o); const n = rec.readUInt32BE(o + 4); msgs.push({ ms, text: rec[o + 8] === 1, d: rec.subarray(o + 9, o + 9 + n) }); o += 9 + n; }
 const frame = (d, text) => { const h = d.length < 126 ? Buffer.from([0, d.length]) : d.length < 65536 ? Buffer.from([0, 126, d.length >> 8, d.length & 255]) : Buffer.concat([Buffer.from([0, 127, 0, 0, 0, 0]), (() => { const b = Buffer.alloc(4); b.writeUInt32BE(d.length); return b; })()]); h[0] = text ? 0x81 : 0x82; return Buffer.concat([h, d]); };
@@ -14,4 +14,4 @@ srv.on('upgrade', (q, s) => {
   const t0 = Date.now(); for (const m of msgs) setTimeout(() => s.write(frame(m.d, m.text)), Math.max(0, t0 + m.ms - Date.now()));
   let b = Buffer.alloc(0); s.on('data', (d) => { b = Buffer.concat([b, d]); while (b.length > 5) { let n = b[1] & 127; let o = 2; if (n === 126) { n = b.readUInt16BE(2); o = 4; } if (b.length < o + 4 + n) return; const k = b.subarray(o, o + 4); const p = Buffer.from(b.subarray(o + 4, o + 4 + n)).map((x, i) => x ^ k[i % 4]); if ((b[0] & 15) === 1) console.log('  ', p.toString()); b = b.subarray(o + 4 + n); } });
 });
-srv.listen(0, '127.0.0.1', () => { console.log(`--- ${browser}, Aufnahme ${(msgs.at(-1).ms / 1000).toFixed(1)} s, ${msgs.length} Nachrichten`); execFileSync('open', ['-a', browser, `http://127.0.0.1:${srv.address().port}/cast/x`]); setTimeout(() => process.exit(), 20000); });
+srv.listen(0, '127.0.0.1', () => { console.log(`--- ${browser}, Aufnahme ${(msgs.at(-1).ms / 1000).toFixed(1)} s, ${msgs.length} Nachrichten`); spawn('open', ['-a', browser, `http://127.0.0.1:${srv.address().port}/cast/x`], { stdio: 'ignore', detached: true }).unref(); setTimeout(() => process.exit(), 20000); });
