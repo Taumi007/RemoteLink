@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -354,6 +355,11 @@ func install(cfgPath string) error {
 	if err != nil {
 		return err
 	}
+	if cfgPath != "-" {
+		if raw, err = mergeConfig(raw); err != nil {
+			return err
+		}
+	}
 	if err := os.MkdirAll(dataDir(), 0o755); err != nil {
 		return err
 	}
@@ -432,6 +438,28 @@ func install(cfgPath string) error {
 		k.Close()
 	}
 	return s.Start()
+}
+
+// mergeConfig ergänzt das gespeicherte Passwort, wenn nur Einstellungen geändert werden.
+func mergeConfig(raw []byte) ([]byte, error) {
+	n, o := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return nil, err
+	}
+	if n["key"] != nil {
+		return raw, nil
+	}
+	b, err := os.ReadFile(filepath.Join(dataDir(), "server.json"))
+	if err != nil {
+		return nil, errors.New("Bitte ein Passwort festlegen.")
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return nil, err
+	}
+	for k, v := range n {
+		o[k] = v
+	}
+	return json.Marshal(o)
 }
 
 func uninstall() error {

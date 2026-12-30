@@ -20,11 +20,15 @@ jobs:
       - run: npm ci && npm test && npm install --no-save playwright-core
       - run: go vet -unsafeptr=false . && go test .
         working-directory: server
-      - run: npm run server && npx electron-builder --win nsis --x64 --publish never
+      - run: npm version 1.4.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
       - name: Alte Serverfassung bauen, App still installieren
         run: |
           (cd ../server && go build -ldflags "-H windowsgui -X main.version=0.9.0 -X main.releaseURL=http://127.0.0.1:8099/" -o ../dist/alt.exe .)
-          ../dist/RemoteLink-Setup-*-x64.exe //S
+          powershell -NoProfile -ExecutionPolicy Bypass -File test/win-setup.ps1 "$(cygpath -w ../dist/RemoteLink-Setup-*-x64.exe)"
+          for i in $(seq 30); do [ -f "$APPDATA/RemoteLink/funktionen.ini" ] && break; sleep 1; done
+          cat "$APPDATA/RemoteLink/funktionen.ini"; grep -q 'sonos=0' "$APPDATA/RemoteLink/funktionen.ini"; grep -q 'tv=1' "$APPDATA/RemoteLink/funktionen.ini"
+          taskkill //im RemoteLink.exe //f; sleep 2
+          echo "--- stilles Update"; ../dist/RemoteLink-Setup-*-x64.exe --updated //S
           ls "$LOCALAPPDATA/Programs/RemoteLink/RemoteLink.exe"
       - name: Dienst, Update, Video
         run: mkdir -p ../bilder && PW=$(node -p "require.resolve('playwright-core')") node test/win-service.js ../dist/alt.exe ../bilder

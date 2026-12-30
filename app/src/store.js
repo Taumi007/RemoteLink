@@ -4,7 +4,7 @@ const { app, safeStorage } = require('electron');
 
 const file = () => path.join(app.getPath('userData'), 'remotelink.json');
 let data = null;
-const DEFAULTS = { settings: { theme: 'dark', serverPort: 5980, autoUpdate: true }, connections: [], hostKeys: {} };
+const DEFAULTS = { settings: { theme: 'dark', serverPort: 5980, updates: '' }, connections: [], hostKeys: {} };
 
 function load() {
   if (data) return data;

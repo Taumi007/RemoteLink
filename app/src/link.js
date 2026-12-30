@@ -76,7 +76,7 @@ class Framed {
   }
 }
 
-async function open({ host, port, password }, type, extra = {}, timeout = 10000) {
+async function open({ host, port, password, token }, type, extra = {}, timeout = 10000) {
   const sock = tls.connect({ host, port: port || DEFAULT_PORT, rejectUnauthorized: false, minVersion: 'TLSv1.3', autoSelectFamily: true });
   sock.setNoDelay(true); sock.setKeepAlive(true, 15000);
   const f = new Framed(sock);
@@ -89,11 +89,12 @@ async function open({ host, port, password }, type, extra = {}, timeout = 10000)
     const fp = crypto.createHash('sha256').update(sock.getPeerX509Certificate().raw).digest();
     const nonce = Buffer.from(hello.nonce, 'base64');
     const cnonce = crypto.randomBytes(32);
-    const key = await deriveKey(password || '', Buffer.from(hello.salt, 'base64'));
-    f.writeJSON({ type, cnonce: cnonce.toString('base64'), proof: proof(key, 'client', type, nonce, cnonce, fp).toString('base64'), ...extra });
+    const key = token ? token.key : await deriveKey(password || '', Buffer.from(hello.salt, 'base64'));
+    f.writeJSON({ type, cnonce: cnonce.toString('base64'), proof: proof(key, 'client', type, nonce, cnonce, fp).toString('base64'), ...(token ? { sid: token.sid } : {}), ...extra });
     const r = await f.json(1 << 20);
     if (!r.ok) {
       if (r.error === 'auth') throw new RemoteError('auth', 'Das Passwort ist falsch.');
+      if (r.error === 'session') throw new RemoteError('session', 'Die Erlaubnis für diese Sitzung ist abgelaufen.');
       if (r.error === 'blocked') throw new RemoteError('blocked', `Zu viele falsche Versuche. Bitte ${Number(r.wait)} Sekunden warten.`);
       throw new RemoteError('remote', String(r.error));
     }
@@ -107,6 +108,23 @@ async function open({ host, port, password }, type, extra = {}, timeout = 10000)
     if (timedOut) throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
     throw e;
   } finally { clearTimeout(timer); }
+}
+
+const ASK = { noask: 'Dieser PC lässt keine Anfragen ohne Passwort zu. Dort unter „Dieser PC“ einschalten.', denied: 'Die Anfrage wurde am anderen PC abgelehnt oder nicht beantwortet.', busy: 'Dort ist gerade eine andere Anfrage offen, oder du wurdest eben abgelehnt. Bitte in einer Minute noch einmal versuchen.' };
+// Sitzung ohne Passwort: Am anderen PC muss jemand zustimmen. onCode liefert die Zahl zum Vergleichen.
+async function askSession({ host, port }, name, onCode, onSock) {
+  const sock = tls.connect({ host, port: port || DEFAULT_PORT, rejectUnauthorized: false, minVersion: 'TLSv1.3', autoSelectFamily: true }); if (onSock) onSock(sock); const f = new Framed(sock); let slow = false; let timer = setTimeout(() => { slow = true; sock.destroy(); }, 10000);
+  const check = (r) => { if (!r.ok) throw new RemoteError(ASK[r.error] ? r.error : 'remote', ASK[r.error] || String(r.error)); return r; };
+  try {
+    await new Promise((res, rej) => { sock.once('secureConnect', res); sock.once('error', rej); sock.once('close', () => rej(new RemoteError('closed', 'Die Verbindung wurde getrennt.'))); });
+    const hello = await f.json(64 << 10); if (hello.app !== 'remotelink') throw new RemoteError('protocol', 'Dort läuft kein RemoteLink-Server.'); if (!hello.ask) throw new RemoteError('noask', ASK.noask);
+    const fp = crypto.createHash('sha256').update(sock.getPeerX509Certificate().raw).digest(); f.writeJSON({ type: 'ask', name });
+    const commit = Buffer.from(check(await f.json(64 << 10)).commit, 'base64'); const cnonce = crypto.randomBytes(32); f.writeJSON({ cnonce: cnonce.toString('base64') }); const snonce = Buffer.from((await f.json(64 << 10)).snonce, 'base64');
+    if (!crypto.createHash('sha256').update(snonce).digest().equals(commit)) throw new RemoteError('mitm', 'Die Gegenstelle konnte sich nicht ausweisen. Verbindung abgebrochen.');
+    const n = String(crypto.createHash('sha256').update('remotelink-code|').update(fp).update(cnonce).update(snonce).digest().readBigUInt64BE(0) % 1000000n).padStart(6, '0'); onCode(`${n.slice(0, 3)} ${n.slice(3)}`);
+    clearTimeout(timer); timer = setTimeout(() => { slow = true; sock.destroy(); }, 95000);
+    const r = check(await f.json(64 << 10)); return { sid: String(r.sid), key: Buffer.from(r.key, 'base64') };
+  } catch (e) { if (slow) throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); throw e; } finally { clearTimeout(timer); sock.destroy(); }
 }
 
 // Begrüßung lesen, ohne sich anzumelden (Version des eigenen Servers)
@@ -196,4 +214,4 @@ class Files {
   close() { this.sock.destroy(); }
 }
 
-module.exports = { open, openLocal, peek, Control, Files, RemoteError, deriveKey, DEFAULT_PORT };
+module.exports = { open, askSession, openLocal, peek, Control, Files, RemoteError, deriveKey, DEFAULT_PORT };

@@ -46,6 +46,8 @@ type Config struct {
 	Port     int    `json:"port"`
 	ViewOnly bool   `json:"viewOnly"`
 	AllowAsk bool   `json:"allowAsk"` // Fernseher ohne Ticket: am PC nachfragen
+	// Fernsteuern ohne Passwort: am PC nachfragen
+	AllowSession bool `json:"allowSession"`
 }
 
 func deriveKey(pw string, salt []byte) []byte {
@@ -225,6 +227,7 @@ type Server struct {
 	fp     []byte
 	guard  guard
 	cast   *castHub
+	grants grants
 	active atomic.Int32  // laufende Fernsteuerungen und Fernseher
 	preAu  chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
 }
@@ -234,7 +237,7 @@ func serve(cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, cast: newCastHub(), preAu: make(chan struct{}, 64)}
+	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, cast: newCastHub(), grants: grants{m: map[string]*grant{}}, preAu: make(chan struct{}, 64)}
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		return err
@@ -276,6 +279,8 @@ type clientHello struct {
 	Cnonce  []byte `json:"cnonce"`
 	Proof   []byte `json:"proof"`
 	Monitor string `json:"monitor"`
+	SID     string `json:"sid"`     // Sitzung ohne Passwort
+	Name    string `json:"name"`    // Name des anfragenden Geräts bei "ask"
 	Version string `json:"version"` // gewünschte Serverversion bei "update"
 }
 
@@ -308,7 +313,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	br := bufio.NewReader(raw)
 	if b, err := br.Peek(1); err != nil {
 		return
-	} else if b[0] == 'G' {
+	} else if b[0] == 'G' || b[0] == 'H' {
 		release()
 		s.http(raw, br, host)
 		return
@@ -318,7 +323,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	nonce := make([]byte, 32)
 	rand.Read(nonce)
 	hn, _ := os.Hostname()
-	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce}); err != nil {
+	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce, "ask": s.cfg.AllowSession}); err != nil {
 		return
 	}
 	var h clientHello
@@ -369,8 +374,15 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			c.writeJSON(res)
 			return
 		}
-		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors()}) == nil {
+		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors(), "viewOnly": s.cfg.ViewOnly, "allowAsk": s.cfg.AllowAsk, "allowSession": s.cfg.AllowSession}) == nil {
 			s.castControl(c)
+		}
+		return
+	}
+	if h.Type == "ask" {
+		release()
+		if err := s.askSession(c, h.Name, host); err != nil {
+			log.Printf("Anfrage von %s: %v", host, err)
 		}
 		return
 	}
@@ -378,7 +390,14 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		c.writeJSON(map[string]any{"ok": false, "error": "blocked", "wait": int(d.Seconds()) + 1})
 		return
 	}
-	if len(h.Cnonce) != 32 || !hmac.Equal(h.Proof, mac(s.cfg.Key, "client", h.Type, nonce, h.Cnonce, s.fp)) {
+	key := s.cfg.Key
+	if h.SID != "" {
+		if key = s.grants.key(h.SID); key == nil {
+			c.writeJSON(map[string]any{"ok": false, "error": "session"})
+			return
+		}
+	}
+	if len(h.Cnonce) != 32 || !hmac.Equal(h.Proof, mac(key, "client", h.Type, nonce, h.Cnonce, s.fp)) {
 		s.guard.result(host, false)
 		log.Printf("falsches Passwort von %s", host)
 		time.Sleep(300 * time.Millisecond)
@@ -387,7 +406,10 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	s.guard.result(host, true)
 	release()
-	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(s.cfg.Key, "server", h.Type, nonce, h.Cnonce, s.fp),
+	if h.SID != "" {
+		defer s.grants.use(h.SID)()
+	}
+	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
 		"monitors": listMonitors(), "macs": macList(), "viewOnly": s.cfg.ViewOnly, "service": isService()}); err != nil {
 		return
 	}

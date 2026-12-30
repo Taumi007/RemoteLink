@@ -6,12 +6,20 @@ const norm = (t) => t.replace(/\r\n/g, '\n');
 
 // Eine Sitzung = ein Zielgerät; mehrere Fenster (Monitore) teilen sie sich.
 class Session {
-  constructor(conn, password, onEnd) {
+  constructor(conn, password, onEnd, ask = false) {
+    this.ask = ask; this.token = null;
     this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
     this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
   }
   get own() { return this.conn.type === 'windows'; }
-  target() { return { host: this.conn.host, port: net.portOf(this.conn), password: this.password }; }
+  target() { return { host: this.conn.host, port: net.portOf(this.conn), password: this.password, token: this.token }; }
+  // Ohne Passwort: einmal am anderen PC nachfragen, danach gilt die Erlaubnis für alle Kanäle
+  async auth() {
+    if (!this.ask || this.token) return;
+    if (!this.asking) this.asking = A.askSession(this.target(), require('os').hostname(), (c) => this.emit('ask-code', c), (s) => { this.askSock = s; }).then((t) => { this.token = t; }).finally(() => { this.asking = null; this.askSock = null; });
+    await this.asking;
+  }
+  opened(p) { return p.catch((e) => { if (e.code === 'session') this.token = null; throw e; }); }
   emit(ev, d) { for (const w of this.windows) if (!w.isDestroyed()) w.webContents.send('session', ev, d); }
 
   attach(win) {
@@ -28,7 +36,7 @@ class Session {
     if (this.closing) return;
     if (this.own) {
       if (this.ctl && !this.ctl.sock.destroyed) return;
-      const c = await A.Control.connect(this.target()); this.ctl = c; this.lastClip = null;
+      await this.auth(); const c = await this.opened(A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now() });
       this.info = c.info; this.setMonitors(c.monitors);
       c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
@@ -45,7 +53,7 @@ class Session {
   }
   setMonitors(m) { this.monitors = m; this.emit('monitors', m); }
   newFs() {
-    if (this.own) return A.Files.connect(this.target());
+    if (this.own) return this.auth().then(() => this.opened(A.Files.connect(this.target())));
     if (!this.conn.ssh) return Promise.reject(new Error('Für Dateien bei dieser Verbindung „SSH“ einschalten (Verbindung bearbeiten).'));
     return Ssh.connect(sshTarget(this.conn, this.password));
   }
@@ -57,7 +65,7 @@ class Session {
     const c = { win }; this.chans.set(id, c);
     try {
       let s;
-      if (this.own) { const r = await A.open(this.target(), 'screen', { monitor: monitor || '' }); s = r.f.release(); } else s = await net.tcp(this.conn.host, net.portOf(this.conn), 10000);
+      if (this.own) { await this.auth(); if (dead()) return; const r = await this.opened(A.open(this.target(), 'screen', { monitor: monitor || '' })); s = r.f.release(); } else s = await net.tcp(this.conn.host, net.portOf(this.conn), 10000);
       if (this.chans.get(id) !== c || dead()) { s.destroy(); return; }
       c.sock = s; send('open');
       s.on('data', (d) => { if (!dead()) send('data', d); }); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); });
@@ -90,7 +98,7 @@ class Session {
     return { do: ['both', 'replace', 'skip'][r.response], all: r.checkboxChecked };
   }
   close() {
-    if (this.closing) return; this.closing = true; clearInterval(this.poll);
+    if (this.closing) return; this.closing = true; if (this.askSock) this.askSock.destroy(); clearInterval(this.poll);
     for (const j of this.transfers.jobs) this.transfers.cancel(j.id);
     for (const id of [...this.chans.keys()]) this.closeChan(id);
     for (const x of [this.ctl, this.ssh, this.fs]) if (x) x.close();

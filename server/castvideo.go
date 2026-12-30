@@ -7,16 +7,18 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
 )
 
 type castOpts struct {
-	Audio  int `json:"audio"`  // 0 aus, 1 Fernseher, 2 Fernseher und PC stumm
-	FPS    int `json:"fps"`    // 25..60
-	Height int `json:"height"` // 720..2160
-	Kbit   int `json:"kbit"`
+	Audio   int  `json:"audio"`  // 0 aus, 1 Fernseher, 2 Fernseher und PC stumm
+	FPS     int  `json:"fps"`    // 25..60
+	Height  int  `json:"height"` // 720..2160
+	Kbit    int  `json:"kbit"`
+	Speaker bool `json:"speaker"` // Ton geht an einen Lautsprecher statt an den Fernseher
 }
 
 func (o castOpts) clean() castOpts {
@@ -32,7 +34,7 @@ func (o castOpts) clean() castOpts {
 		}
 		return v
 	}
-	return castOpts{Audio: lim(o.Audio, 0, 0, 2), FPS: lim(o.FPS, 30, 10, 60), Height: lim(o.Height, 1080, 360, 2160), Kbit: lim(o.Kbit, 8000, 500, 50000)}
+	return castOpts{Audio: lim(o.Audio, 0, 0, 2), FPS: lim(o.FPS, 30, 10, 60), Height: lim(o.Height, 1080, 360, 2160), Kbit: lim(o.Kbit, 8000, 500, 50000), Speaker: o.Speaker}
 }
 
 const (
@@ -42,16 +44,24 @@ const (
 	msgFailed = 4
 	msgPause  = 5 // PC gesperrt: Aufnahme zeigt nichts Brauchbares
 	msgResume = 6
+	msgInfo   = 7 // Messwerte der Aufnahme
+	msgMP3    = 8
 
 	closeSwitch = 4002 // Seite soll sich sofort neu verbinden
 
 	subQueue = 240 // Stücke; rund zwei Sekunden
 )
 
+const (
+	subVideo = iota // Bild ohne Ton
+	subBoth
+	subMP3
+)
+
 type castSub struct {
 	ch      chan []byte
 	needKey bool
-	audio   bool
+	kind    int
 }
 
 type castStream struct {
@@ -61,6 +71,8 @@ type castStream struct {
 	config []byte
 	subs   map[*castSub]bool
 	slow   time.Time
+	small  time.Time
+	info   json.RawMessage
 }
 
 type videoHub struct {
@@ -71,6 +83,7 @@ type videoHub struct {
 	streams map[byte]*castStream
 	next    byte
 	launch  time.Time
+	reason  string           // warum es kein Video gibt
 	plain   map[*wsConn]bool // Fernseher, die nur wegen einer Sperre ohne Video laufen
 }
 
@@ -156,8 +169,14 @@ func (h *videoHub) incoming(b []byte) {
 	switch b[0] {
 	case msgFailed:
 		log.Printf("Video: %.200s", b[3:])
+		h.reason = fmt.Sprintf("%.200s", b[3:])
 		h.endStream(b[1], s)
 		h.tell("stop", s)
+		return
+	case msgInfo:
+		if json.Valid(b[3:]) {
+			s.info = append(json.RawMessage(nil), b[3:]...)
+		}
 		return
 	case msgConfig:
 		s.config = out
@@ -166,7 +185,7 @@ func (h *videoHub) incoming(b []byte) {
 		}
 	}
 	for sub := range s.subs {
-		if b[0] == msgAudio && !sub.audio || b[0] == msgVideo && sub.needKey && !key {
+		if (b[0] == msgMP3) != (sub.kind == subMP3) || b[0] == msgAudio && sub.kind != subBoth || b[0] == msgVideo && sub.needKey && !key {
 			continue
 		}
 		if b[0] == msgVideo {
@@ -181,6 +200,9 @@ func (h *videoHub) incoming(b []byte) {
 				case <-sub.ch:
 				default:
 				}
+			}
+			if sub.kind == subMP3 {
+				continue
 			}
 			sub.ch <- s.config
 			sub.needKey = true
@@ -231,28 +253,34 @@ func (h *videoHub) source(wait time.Duration) bool {
 		if start {
 			if err := launchApp(); err != nil {
 				log.Printf("Video nicht möglich: %v", err)
+				h.mu.Lock()
+				h.reason = err.Error()
+				h.mu.Unlock()
 				return false
 			}
 		}
 		select {
 		case <-ch:
 		case <-time.After(time.Until(end)):
+			h.mu.Lock()
+			h.reason = "Die App RemoteLink startet dort nicht"
+			h.mu.Unlock()
 			return false
 		}
 	}
 }
 
-func (h *videoHub) subscribe(mon string, o castOpts, audio bool) (*castStream, *castSub) {
+func (h *videoHub) subscribe(mon string, o castOpts, kind int) (*castStream, *castSub) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.src == nil || h.paused {
 		return nil, nil
 	}
-	sub := &castSub{ch: make(chan []byte, subQueue), needKey: true, audio: audio}
+	sub := &castSub{ch: make(chan []byte, subQueue), needKey: true, kind: kind}
 	for _, s := range h.streams {
 		if s.mon == mon && s.opts == o {
 			s.subs[sub] = true
-			if s.config != nil {
+			if s.config != nil && kind != subMP3 {
 				sub.ch <- s.config
 				h.tell("key", s)
 			}
@@ -292,7 +320,11 @@ func (h *videoHub) serveVideo(w *wsConn, t *ticket, audio bool, wait time.Durati
 	if !h.source(wait) {
 		return false
 	}
-	s, sub := h.subscribe(t.monitor, t.opts, audio)
+	kind := subVideo
+	if audio && !t.opts.Speaker {
+		kind = subBoth
+	}
+	s, sub := h.subscribe(t.monitor, t.opts, kind)
 	if s == nil {
 		return false
 	}
@@ -307,6 +339,10 @@ func (h *videoHub) serveVideo(w *wsConn, t *ticket, audio bool, wait time.Durati
 		return false
 	}
 	w.writeMsg(1, []byte("video"))
+	t.setMode("video")
+	t.smu.Lock()
+	t.stream, t.drops, t.bad, t.since = s, 0, 0, time.Now()
+	t.smu.Unlock()
 	go func() { // Rückmeldungen des Fernsehers; endet mit der Verbindung
 		defer w.Close()
 		for {
@@ -316,7 +352,9 @@ func (h *videoHub) serveVideo(w *wsConn, t *ticket, audio bool, wait time.Durati
 			}
 			var st castStats
 			if json.Unmarshal(b, &st) == nil {
-				t.setStats(st)
+				if t.setStats(st) {
+					h.shrink(s)
+				}
 			}
 		}
 	}()
@@ -347,11 +385,61 @@ type castStats struct {
 	Muted   bool `json:"muted"`
 }
 
-func (t *ticket) setStats(s castStats) {
+// shrink bittet die Quelle um ein kleineres Bild, höchstens alle zwölf Sekunden.
+func (h *videoHub) shrink(s *castStream) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s.subs != nil && time.Since(s.small) > 12*time.Second {
+		s.small = time.Now()
+		log.Print("Fernseher kommt nicht mit, Bild wird verkleinert")
+		h.tell("smaller", s)
+	}
+}
+
+func (t *ticket) setMode(m string) {
+	t.smu.Lock()
+	defer t.smu.Unlock()
+	t.mode, t.stats, t.stream = m, nil, nil
+}
+
+func (h *videoHub) status(t *ticket) map[string]any {
+	t.smu.Lock()
+	defer t.smu.Unlock()
+	out := map[string]any{"mode": t.mode}
+	if t.stats != nil {
+		out["tv"] = *t.stats
+	}
+	if t.stream != nil {
+		h.mu.Lock()
+		if t.stream.info != nil {
+			out["pc"] = t.stream.info
+		}
+		h.mu.Unlock()
+	}
+	return out
+}
+
+// setStats merkt sich die Messwerte und meldet true, wenn der Fernseher dauerhaft nicht mitkommt.
+func (t *ticket) setStats(s castStats) bool {
 	t.smu.Lock()
 	defer t.smu.Unlock()
 	if t.stats == nil || t.stats.Muted != s.Muted || t.stats.W != s.W {
 		log.Printf("Fernseher zeigt Video: %+v", s)
 	}
 	t.stats = &s
+	lost := s.Dropped - t.drops
+	t.drops = s.Dropped
+	if time.Since(t.since) < 5*time.Second { // Anlauf
+		return false
+	}
+	if want := t.opts.FPS; lost*4 > want || s.FPS*10 < want*6 {
+		t.bad++
+	} else if t.bad > 0 {
+		t.bad--
+	}
+	if t.bad >= 5 {
+		t.bad = 0
+		return true
+	}
+	return false
 }

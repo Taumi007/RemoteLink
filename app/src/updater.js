@@ -38,4 +38,10 @@ async function install() {
   const { version } = state; set({ state: 'loading', version, percent: 0 });
   try { await updater().downloadUpdate(); return set({ state: 'ready', version }); } catch (e) { return set({ state: 'available', version, error: `Update wurde nicht geladen: ${/sha512/i.test(e.message) ? 'Prüfsumme stimmt nicht.' : 'Verbindung prüfen und noch einmal versuchen.'}` }); }
 }
-module.exports = { check, install, newer, get: () => state, restart: () => { if (state.state === 'ready') updater().quitAndInstall(true, true); }, onChange: (f) => { notify = f; } };
+// Vollautomatisch: laden, dann einbauen, sobald niemand RemoteLink benutzt
+let waiting = null;
+async function background(idle, before) {
+  await check(); if (state.state === 'available' && canInstall()) await install(); if (state.state !== 'ready' || waiting) return;
+  const go = () => { if (idle()) { clearInterval(waiting); waiting = null; before(); up.quitAndInstall(true, true); } }; waiting = setInterval(go, 60000); go();
+}
+module.exports = { background, check, install, newer, get: () => state, restart: () => { if (state.state === 'ready') updater().quitAndInstall(true, true); }, onChange: (f) => { notify = f; } };

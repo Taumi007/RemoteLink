@@ -1,10 +1,10 @@
 'use strict';
-const { app, BrowserWindow, Menu, ipcMain, protocol, nativeTheme, dialog, shell, session, clipboard } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, protocol, nativeTheme, dialog, shell, session, clipboard, powerMonitor } = require('electron');
 const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const ui = require('./ui');
+const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
 const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
@@ -24,7 +24,7 @@ const icon = path.join(__dirname, '..', 'build', 'icon.png');
 function showHome() {
   if (home) { if (home.isMinimized()) home.restore(); home.show(); home.focus(); return; }
   home = new BrowserWindow({ width: 980, height: 700, minWidth: 720, minHeight: 520, title: 'RemoteLink', backgroundColor: bg(), icon, show: false, webPreferences });
-  home.once('ready-to-show', () => home.show()); home.on('closed', () => { home = null; });
+  startTray(); home.once('ready-to-show', () => home.show()); home.on('closed', () => { home = null; });
   home.loadURL('app://ui/home.html');
 }
 
@@ -42,25 +42,32 @@ function openWindow(s, monitor) {
   w.loadURL('app://ui/session.html');
 }
 
-async function connect(id, password) {
+async function connect(id, password, ask = false) {
   const c = store.get(id); if (!c) throw new Error('Verbindung nicht gefunden.');
   const old = [...sessions.values()].find((s) => s.conn.id === id && s.windows.size);
   if (old) { const w = [...old.windows][0]; if (w.isMinimized()) w.restore(); w.focus(); return { ok: true }; }
   const pw = password !== undefined ? password : store.password(id);
-  if (!pw && c.type !== 'vnc') return { needPassword: true };
-  const s = new Session(c, pw, (x) => { sessions.delete(x.id); if (home) home.webContents.send('home', 'refresh'); }); sessions.set(s.id, s);
+  if (!ask && !pw && c.type !== 'vnc') return { needPassword: true };
+  const s = new Session(c, pw, (x) => { sessions.delete(x.id); if (home) home.webContents.send('home', 'refresh'); }, ask && c.type === 'windows'); sessions.set(s.id, s);
   store.patch(id, { lastUsed: Date.now() }); openWindow(s, c.monitor || ''); return { ok: true };
 }
+
+// Ältere Versionen kannten nur „automatisch suchen“ an oder aus
+const updateMode = () => store.settings().updates || (store.settings().autoUpdate === false ? 'off' : 'notify');
+const view = () => ({ ...store.settings(), features: features.get(), updates: updateMode(), stay: store.settings().stay !== false, autostart: !!store.settings().autostart });
+function startTray() { if (features.on('tray') && view().stay) { try { tray.start({ bg, icon, webPreferences, open: showHome, tv: () => features.on('tv') }); } catch (e) { logErr(e); } } else tray.stop(); }
+function applyAutostart() { if (app.isPackaged && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: view().autostart && features.on('tray'), args: ['--tray'] }); }
 
 // --- Schnittstelle zur Oberfläche; Fehler kommen als {error} zurück ---
 const isHome = (e) => home && e.sender === home.webContents;
 const handle = (ch, guard, fn) => ipcMain.handle(ch, async (e, ...a) => {
   try { if (!e.senderFrame || !e.senderFrame.url.startsWith('app://ui/')) throw new Error('Nicht erlaubt'); const ctx = guard(e); if (!ctx) throw new Error('Nicht erlaubt'); return { value: await fn(ctx, ...a) }; } catch (x) { return { error: x.message || String(x) }; }
 });
+const T = (ch, fn) => handle(ch, (e) => isHome(e) || tray.isMini(e.sender), (_, ...a) => fn(...a)); // auch für das kleine Fenster im Infobereich
 const H = (ch, fn) => handle(ch, isHome, (_, ...a) => fn(...a));
 const S = (ch, fn) => handle(ch, (e) => { const i = winInfo.get(e.sender.id); return i && { ...i, info: i, win: BrowserWindow.fromWebContents(e.sender) }; }, fn);
 
-H('list', () => ({ connections: store.list(), active: [...sessions.values()].map((s) => s.conn.id), settings: store.settings(), canEncrypt: store.canEncrypt(), platform: process.platform, version: app.getVersion() }));
+H('list', () => ({ connections: store.list(), active: [...sessions.values()].map((s) => s.conn.id), settings: view(), canEncrypt: store.canEncrypt(), platform: process.platform, version: app.getVersion() }));
 H('save', (c) => {
   const host = String(c.host || '').trim(); if (!host || /[\s/\\]/.test(host)) throw new Error('Bitte einen Namen oder eine IP-Adresse eintragen.');
   if (!['windows', 'mac', 'vnc'].includes(c.type)) throw new Error('Unbekannte Art.');
@@ -72,24 +79,27 @@ H('remove', async (id) => {
   const c = store.get(id); const r = await dialog.showMessageBox(home, { type: 'question', message: `Verbindung „${c.name || c.host}“ löschen?`, buttons: ['Löschen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true });
   if (r.response === 0) store.remove(id);
 });
-H('connect', connect);
+H('connect', (id, pw, ask) => connect(id, pw, ask === true));
 H('discover', () => net.discover());
 H('diagnose', (c) => { const pw = c.password !== undefined ? c.password : store.password(c.id); return net.diagnose(c, pw, async () => { (await Ssh.connect(sshTarget(c, pw))).close(); }); });
 H('reachable', async (id) => { const c = store.get(id); if (!c) return false; return net.tcp(c.host, net.portOf(c), 2500).then((s) => { s.destroy(); return true; }, () => false); });
 H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length) throw new Error('Dafür muss einmal eine Verbindung zu diesem PC bestanden haben.'); await net.wake(c.macs); });
-H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (typeof p.autoUpdate === 'boolean') store.setSettings({ autoUpdate: p.autoUpdate }); return store.settings(); });
-H('share-status', share.status); H('share-install', share.install); H('share-update', share.update);
+H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (['auto', 'notify', 'off'].includes(p.updates)) store.setSettings({ updates: p.updates });
+  for (const k of ['autostart', 'stay']) if (typeof p[k] === 'boolean') store.setSettings({ [k]: p[k] }); if ('autostart' in p) { applyAutostart(); features.remember(); } if ('stay' in p) startTray(); return view(); });
+H('features', (p) => { features.set(p); if (features.on('tray')) startTray(); else tray.stop(); applyAutostart(); return view(); });
+H('share-status', share.status); H('share-install', share.install); H('share-configure', share.configure); H('share-update', share.update);
 H('share-uninstall', async () => { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Freigabe von diesem PC entfernen?', detail: 'Danach kann niemand mehr auf diesen PC zugreifen, bis du sie wieder einrichtest.', buttons: ['Entfernen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true }); if (r.response === 0) await share.uninstall(); });
 H('update-state', () => updater.get()); H('update-check', () => updater.check()); H('update-install', () => updater.install());
 H('update-restart', async () => {
   if (sessions.size) { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Offene Verbindungen werden getrennt.', detail: 'RemoteLink startet nach dem Update neu.', buttons: ['Jetzt installieren', 'Später'], defaultId: 0, cancelId: 1, noLink: true }); if (r.response !== 0) return; }
   updater.restart();
 });
-H('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); H('tv-forget', () => cast.forget()); H('tv-displays', () => cast.displays()); H('tv-monitors', () => cast.monitors());
-H('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() => {}); return cast.start({ displays, monitor, title: require('os').hostname() }); }); H('tv-status', () => cast.status()); H('tv-options', (o) => cast.options(o)); H('tv-stop', (id) => cast.stop(id));
+T('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); H('tv-forget', () => cast.forget()); T('tv-displays', () => cast.displays()); T('tv-monitors', () => cast.monitors());
+T('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() => {}); return cast.start({ displays, monitor, title: require('os').hostname() }); }); T('tv-status', () => cast.status()); T('tv-options', (o) => cast.options(o)); T('tv-stop', (id) => cast.stop(id));
+T('open-home', () => { tray.hide(); showHome(); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: s.own || !!conn.ssh }; });
+S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask }; });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
 S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); });
@@ -116,7 +126,7 @@ S('download', async ({ session: s, win }, files, ask) => {
 });
 S('cancel-transfer', ({ session: s }, id) => s.transfers.cancel(id));
 S('reveal', ({ session: s }, id) => { const j = s.transfers.jobs.find((x) => x.id === id); if (j && j.result) shell.showItemInFolder(j.result); });
-S('s-tv-status', () => cast.status()); S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
+S('s-tv-options', (_, o) => cast.options(o)); S('s-tv-status', () => cast.status()); S('s-tv-state', () => cast.state()); S('s-tv-displays', () => cast.displays()); S('s-tv-stop', (_, id) => cast.stop(id));
 S('s-tv-start', ({ session: s }, { displays, monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); return cast.start({ displays, monitor, title: s.conn.name || s.conn.host, target: s.target() }); });
 S('home', () => showHome());
 ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) c.sock.write(Buffer.from(d)); });
@@ -124,7 +134,7 @@ ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const 
 
 app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
 app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else showHome(); }); app.on('activate', showHome);
-app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+app.on('window-all-closed', () => { if (!isMac && !tray.active()) app.quit(); });
 app.whenReady().then(() => {
   // Rechtschreibprüfung aus: sonst lädt Chromium Wörterbücher von Google-Servern
   session.defaultSession.setSpellCheckerDictionaryDownloadURL('app://ui/kein-woerterbuch/'); session.defaultSession.setSpellCheckerEnabled(false);
@@ -133,10 +143,16 @@ app.whenReady().then(() => {
   const allowed = ['fullscreen', 'keyboardLock', 'pointerLock'];
   session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(allowed.includes(p)));
   session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
-  ui.serve(session.defaultSession); source.init();
-  if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else showHome();
+  ui.serve(session.defaultSession); source.init(); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
+  const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
+  if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
+  applyAutostart();
   if (app.isPackaged) share.autoUpdate();
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
-  const auto = () => { if (store.settings().autoUpdate) updater.check(); };
+  const auto = () => {
+    const m = updateMode(); if (m === 'notify') updater.check();
+    const idle = () => !sessions.size && !source.active() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
+    if (m === 'auto') updater.background(idle, () => store.setSettings({ startHidden: !home || !home.isVisible() })).catch(logErr);
+  };
   if (app.isPackaged) { setTimeout(auto, 5000); setInterval(auto, 12 * 3600 * 1000); }
 });

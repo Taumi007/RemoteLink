@@ -19,7 +19,7 @@ function captureSession() {
   if (ses) return ses; ses = session.fromPartition('aufnahme'); require('./ui').serve(ses);
   ses.setPermissionRequestHandler((_, p, cb) => cb(['media', 'display-capture'].includes(p))); ses.setPermissionCheckHandler((_, p) => ['media', 'display-capture'].includes(p));
   ses.setDisplayMediaRequestHandler(async (req, cb) => {
-    try { const s = streams.get(Number(new URL(req.frame.url).searchParams.get('n'))); const audio = req.audioRequested && isWin ? { audio: s.opts.audio === 2 ? 'loopbackWithMute' : 'loopback' } : {}; cb({ video: s.source, ...audio }); } catch { cb({}); }
+    try { const s = streams.get(Number(new URL(req.frame.url).searchParams.get('n'))); const audio = req.audioRequested && isWin ? { audio: s.opts.audio === 2 || s.opts.speaker ? 'loopbackWithMute' : 'loopback' } : {}; cb({ video: s.source, ...audio }); } catch { cb({}); }
   });
   return ses;
 }

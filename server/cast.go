@@ -52,6 +52,13 @@ type ticket struct {
 	fails   int
 	smu     sync.Mutex
 	stats   *castStats
+	mode    string // "video" oder Grund für Einzelbilder
+	stream  *castStream
+	drops   int
+	bad     int
+	since   time.Time
+	speaker bool // Ton-Ticket für einen Lautsprecher
+	done    chan struct{}
 }
 
 type castHub struct {
@@ -94,7 +101,7 @@ func (h *castHub) create(n int, monitor string, o castOpts) ([]string, error) {
 			return nil, err
 		}
 		k := base64.RawURLEncoding.EncodeToString(b)
-		h.m[k] = &ticket{monitor: monitor, opts: o.clean(), expires: time.Now().Add(ticketUnused)}
+		h.m[k] = &ticket{monitor: monitor, opts: o.clean(), done: make(chan struct{}), expires: time.Now().Add(ticketUnused)}
 		out = append(out, k)
 	}
 	return out, nil
@@ -106,6 +113,9 @@ func (h *castHub) stop(keys []string) {
 		t := h.m[k]
 		delete(h.m, k)
 		h.mu.Unlock()
+		if t != nil {
+			close(t.done)
+		}
 		if t != nil && t.conn != nil {
 			t.conn.closeWith(closeEnded)
 		}
@@ -117,7 +127,7 @@ func (h *castHub) claim(key, ip string, c *wsConn) (*ticket, bool) {
 	h.mu.Lock()
 	h.sweep()
 	t := h.m[key]
-	if t == nil || (t.ip != "" && t.ip != ip) {
+	if t == nil || t.speaker || (t.ip != "" && t.ip != ip) {
 		h.mu.Unlock()
 		return nil, false
 	}
@@ -138,13 +148,19 @@ func (h *castHub) release(key string, c *wsConn) {
 	}
 }
 
+const (
+	askYes = iota
+	askNo
+	askBusy
+)
+
 // ask fragt den Benutzer am PC, immer nur eine Frage gleichzeitig.
-func (h *castHub) ask(name, ip string) bool {
+func (h *castHub) ask(name, ip, text string) int {
 	h.mu.Lock()
 	h.sweep()
 	if _, no := h.noAsk[ip]; no || h.asking || len(h.noAsk) > 1000 {
 		h.mu.Unlock()
-		return false
+		return askBusy
 	}
 	h.asking = true
 	h.mu.Unlock()
@@ -161,14 +177,15 @@ func (h *castHub) ask(name, ip string) bool {
 	if name != "" {
 		who = "„" + name + "“ (" + ip + ")"
 	}
-	ok := askUser("RemoteLink", "Das Gerät "+who+" möchte diesen Bildschirm anzeigen.\n\nErlauben? Es kann nur zusehen, nichts bedienen.", 45*time.Second)
+	ok := askUser("RemoteLink", "Das Gerät "+who+" "+text, 45*time.Second)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.asking = false
 	if !ok {
 		h.noAsk[ip] = time.Now().Add(time.Minute)
+		return askNo
 	}
-	return ok
+	return askYes
 }
 
 // Kanal "cast" bzw. "cast-local": Tickets ausstellen oder zurückziehen
@@ -179,6 +196,7 @@ func (s *Server) castControl(c *frameConn) error {
 		Monitor string   `json:"monitor"`
 		Tickets []string `json:"tickets"`
 		Opts    castOpts `json:"opts"`
+		Speaker string   `json:"speaker"` // Adresse eines Lautsprechers für den Ton
 	}
 	c.SetDeadline(time.Now().Add(15 * time.Second))
 	if err := c.readJSON(&m, 64<<10); err != nil {
@@ -190,15 +208,22 @@ func (s *Server) castControl(c *frameConn) error {
 		if err != nil {
 			return c.writeJSON(map[string]any{"ok": false, "error": err.Error()})
 		}
-		return c.writeJSON(map[string]any{"ok": true, "tickets": t})
+		res := map[string]any{"ok": true, "tickets": t}
+		if m.Speaker != "" {
+			k, err := s.cast.createAudio(net.ParseIP(m.Speaker), m.Monitor, m.Opts)
+			if err != nil {
+				s.cast.stop(t)
+				return c.writeJSON(map[string]any{"ok": false, "error": err.Error()})
+			}
+			res["audio"] = k
+		}
+		return c.writeJSON(res)
 	case "status":
-		out := make([]*castStats, len(m.Tickets))
+		out := make([]map[string]any, len(m.Tickets))
 		s.cast.mu.Lock()
 		for i, k := range m.Tickets {
 			if t := s.cast.m[k]; t != nil && t.conn != nil {
-				t.smu.Lock()
-				out[i] = t.stats
-				t.smu.Unlock()
+				out[i] = s.cast.video.status(t)
 			}
 		}
 		s.cast.mu.Unlock()
@@ -233,7 +258,7 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	// Nur unter der eigenen IP-Adresse ansprechbar: verhindert, dass fremde Webseiten über einen
 	// umgebogenen Namen (DNS-Rebinding) zugreifen.
 	host, _, _ := net.SplitHostPort(req.Host)
-	if req.Method != "GET" || net.ParseIP(host) == nil {
+	if req.Method != "GET" && !(req.Method == "HEAD" && strings.HasPrefix(req.URL.Path, "/audio/")) || net.ParseIP(host) == nil {
 		httpReply(c, 403, "text/plain", nil)
 		return
 	}
@@ -241,6 +266,8 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	switch key := strings.TrimPrefix(p, "/cast/"); {
 	case p == "/cast.js":
 		httpReply(c, 200, "text/javascript", castJS)
+	case strings.HasPrefix(p, "/audio/"):
+		s.audio(c, strings.TrimSuffix(strings.TrimPrefix(p, "/audio/"), ".mp3"), ip, req.Method == "HEAD")
 	case key == p || key == "":
 		httpReply(c, 404, "text/plain", nil)
 	case strings.HasSuffix(key, "/ws"):
@@ -270,7 +297,7 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 			return
 		}
 		w.writeMsg(1, []byte("waiting"))
-		if !s.cast.ask(req.URL.Query().Get("name"), ip) {
+		if s.cast.ask(req.URL.Query().Get("name"), ip, "möchte diesen Bildschirm anzeigen.\n\nErlauben? Es kann nur zusehen, nichts bedienen.") != askYes {
 			log.Printf("Fernseher abgelehnt: %s", ip)
 			w.closeWith(closeDenied)
 			return
@@ -295,6 +322,15 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 	defer s.active.Add(-1)
 	log.Printf("Fernseher verbunden: %s", ip)
 	q := req.URL.Query()
+	reason := "Das Video ist mehrfach abgebrochen"
+	switch {
+	case mini:
+		reason = "Mini-Server"
+	case t.monitor == "*":
+		reason = "alle Monitore gewählt"
+	case q.Get("video") != "1":
+		reason = "Der Fernseher kann kein H.264"
+	}
 	if q.Get("video") == "1" && !mini && !t.noVideo && t.monitor != "*" {
 		began := time.Now()
 		if s.cast.video.serveVideo(w, t, q.Get("audio") == "1", 15*time.Second) {
@@ -309,7 +345,9 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 		}
 		v := s.cast.video
 		v.mu.Lock()
+		reason = v.reason
 		if v.paused {
+			reason = "PC gesperrt"
 			v.plain[w] = true
 			defer func() { v.mu.Lock(); delete(v.plain, w); v.mu.Unlock() }()
 		} else {
@@ -317,6 +355,8 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 		}
 		v.mu.Unlock()
 	}
+	t.setMode(reason)
+	log.Printf("Fernseher mit Einzelbildern: %s", reason)
 	w.writeMsg(1, []byte("ok"))
 	err = serveScreen(&frameConn{Conn: w, r: bufio.NewReader(w)}, t.monitor, true, true)
 	log.Printf("Fernseher getrennt: %s %v", ip, err)

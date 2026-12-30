@@ -2,7 +2,7 @@
 // Bildschirm auf einen Fernseher schicken. Home Assistant (Restaurant Signage) gibt nur den Startbefehl
 // weiter; das Bild holt sich der Fernseher direkt vom PC.
 const { net: enet } = require('electron'); const nodeNet = require('net');
-const A = require('./link'); const net = require('./net'); const store = require('./store');
+const A = require('./link'); const net = require('./net'); const store = require('./store'); const features = require('./features');
 
 const running = new Map(); // Fernseher-ID -> { target, ticket }
 const plain = (a) => String(a || '').replace(/^::ffff:/, '');
@@ -39,15 +39,18 @@ function ownAddress() {
     s.once('connect', () => { const a = plain(s.localAddress); s.destroy(); res(a); }); s.once('error', () => rej(new Error('Home Assistant antwortet nicht. Adresse und Netzwerk prüfen.')));
   });
 }
-const DEF = { audio: 1, fps: 30, height: 1080, kbit: 8000 };
+const DEF = { speaker: null, audio: 1, fps: 30, height: 1080, kbit: 8000 };
 const options = (o) => {
-  const c = { ...DEF, ...store.settings().cast }; if (!o) return c; const ok = { audio: [0, 1, 2], fps: [30, 60], height: [720, 1080, 1440, 2160], kbit: [3000, 8000, 16000, 30000] };
-  for (const k of Object.keys(ok)) if (ok[k].includes(o[k])) c[k] = o[k]; store.setSettings({ cast: c }); return c;
+  const c = { ...DEF, ...store.settings().cast }; if (!o) return c; const ok = { audio: [0, 1, 2], fps: [15, 30, 60], height: [720, 1080, 1440, 2160], kbit: [3000, 8000, 16000, 30000] };
+  for (const k of Object.keys(ok)) if (ok[k].includes(o[k])) c[k] = o[k]; if (o.speaker === null) c.speaker = null; else if (o.speaker && o.speaker.id) c.speaker = { id: String(o.speaker.id), name: String(o.speaker.name || '') }; store.setSettings({ cast: c }); return c;
 };
 // Rückmeldung der Fernseher (Bilder je Sekunde, Verzögerung, Ton gesperrt)
 async function status() {
   const out = {}; await Promise.all([...running].map(async ([d, x]) => { try { const r = await talk(x.target, { op: 'status', tickets: [x.ticket] }); if (r.stats && r.stats[0]) out[d] = r.stats[0]; } catch { /* alter Server oder PC aus */ } })); return out;
 }
+// Mehrere Fernseher können sich einen Lautsprecher teilen: erst mit dem letzten endet auch der Ton
+const keys = (x) => [x.ticket, ...(x.audio && ![...running.values()].some((y) => y !== x && y.audio === x.audio) ? [x.audio] : [])];
+async function displaysNow() { const r = await api('displays'); return { displays: r.displays || [], speakers: features.on('sonos') ? (r.speakers || []).filter((s) => s && s.id && nodeNet.isIPv4(s.ip)) : [] }; }
 const LOOP = /^(127\.|::1$)/;
 async function talk(target, msg) {
   const r = target ? await A.open(target, 'cast') : await A.openLocal(store.settings().serverPort);
@@ -60,8 +63,9 @@ async function monitors() { const r = await A.openLocal(store.settings().serverP
 async function start({ displays, monitor, title, target = null }) {
   if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
   const port = target ? target.port : store.settings().serverPort;
-  let t;
-  try { t = await talk(target, { op: 'start', count: displays.length, monitor: monitor || '', opts: options() }); } catch (e) {
+  let t; const { speaker, ...opts } = options(); let box = null; let note = '';
+  if (speaker && features.on('sonos')) { box = (await displaysNow()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
+  try { t = await talk(target, { op: 'start', count: displays.length, monitor: monitor || '', opts, ...(box ? { speaker: box.ip } : {}) }); } catch (e) {
     if (e.code === 'closed' || e.code === 'protocol') throw new Error('Der Server auf dem PC ist zu alt für diese Funktion. Bitte dort aktualisieren.');
     if (e.code === 'ECONNREFUSED' && !target) throw new Error('Dafür muss die Freigabe unter „Dieser PC“ eingeschaltet sein.');
     throw new Error(target ? net.explain(e, { host: target.host, port, type: 'windows' }) : e.message);
@@ -70,19 +74,20 @@ async function start({ displays, monitor, title, target = null }) {
   try {
     const host = LOOP.test(t.address) ? await ownAddress() : t.address;
     if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden. Bitte in der Verbindung seine IPv4-Adresse eintragen.');
-    const r = await api('cast', { title, casts: displays.map((d, i) => ({ display: d, url: `http://${host}:${port}/cast/${t.tickets[i]}` })) });
+    const r = await api('cast', { title, casts: displays.map((d, i) => ({ display: d, url: `http://${host}:${port}/cast/${t.tickets[i]}` })), ...(t.audio ? { audio: { speaker: box.id, url: `http://${host}:${port}/audio/${t.audio}.mp3`, format: 'mp3' } } : {}) });
     const failed = [];
-    displays.forEach((d, i) => { const x = (r.results || []).find((y) => y.display === d); if (x && x.delivered) { const old = running.get(d); if (old) talk(old.target, { op: 'stop', tickets: [old.ticket] }).catch(() => {}); running.set(d, { target, ticket: t.tickets[i] }); } else failed.push(t.tickets[i]); });
+    displays.forEach((d, i) => { const x = (r.results || []).find((y) => y.display === d); if (x && x.delivered) { const old = running.get(d); if (old) talk(old.target, { op: 'stop', tickets: keys(old) }).catch(() => {}); running.set(d, { target, ticket: t.tickets[i], audio: t.audio }); } else failed.push(t.tickets[i]); });
     if (failed.length) await revoke(failed);
     if (failed.length === displays.length) throw new Error('Der Fernseher ist gerade nicht erreichbar. Ist er eingeschaltet?');
-    return { failed: failed.length };
-  } catch (e) { if (![...running.values()].some((x) => t.tickets.includes(x.ticket))) await revoke(t.tickets); throw e; }
+    if (box && !(r.audio && r.audio.delivered)) { note = `Der Ton auf „${box.name}“ startet nicht${r.audio && r.audio.message ? `: ${r.audio.message}` : '. Unterstützt deine Signage-Version schon Sonos?'}`; if (t.audio) await revoke([t.audio]); }
+    return { failed: failed.length, note };
+  } catch (e) { if (![...running.values()].some((x) => t.tickets.includes(x.ticket))) await revoke(t.audio ? [...t.tickets, t.audio] : t.tickets); throw e; }
 }
 async function stop(display) {
   const x = running.get(display); running.delete(display);
   // Zuerst am PC sperren: Das wirkt auch, wenn Home Assistant nicht antwortet
-  if (x) await talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {});
+  if (x) await talk(x.target, { op: 'stop', tickets: keys(x) }).catch(() => {});
   await api('stop', { displays: [display] });
 }
 const state = () => ({ url: store.settings().haUrl || '', options: options(), configured: !!(store.settings().haUrl && store.secret('haKey')) });
-module.exports = { state, configure, forget, displays: async () => (await api('displays')).displays, monitors, start, stop, status, options };
+module.exports = { state, configure, forget, displays: displaysNow, monitors, start, stop, status, options };

@@ -30,6 +30,8 @@ import (
 func updateExe() string { return filepath.Join(dataDir(), "remotelink-update.exe") }
 func cleanUpdate()      { os.Remove(updateExe()) }
 
+const testSpeaker = false
+
 var updateMu sync.Mutex
 
 func fetch(url string, max int64) ([]byte, error) {

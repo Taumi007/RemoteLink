@@ -1,4 +1,4 @@
-import { tvList } from './tv.js';
+import { tvList, soundSelect } from './tv.js';
 import RFB from './novnc/core/rfb.js';
 import { $, el, toast, size } from './dom.js';
 import { mapKey, macKeys, charKeysym } from './keymap.js';
@@ -23,7 +23,7 @@ function overlay(title, text, ...btns) { const o = $('#over'); o.hidden = !title
 const closeBtn = () => el('button', { onclick: () => window.close() }, 'Schließen');
 function connect() {
   clearTimeout(retryT); ready = false; let authFail = null;
-  if (tries === 0) overlay('Verbindung wird aufgebaut …', I.conn.name || I.conn.host);
+  if (tries === 0) overlay(I.ask ? 'Anfrage wird gesendet …' : 'Verbindung wird aufgebaut …', I.conn.name || I.conn.host);
   const c = new Chan(); chan = c;
   const creds = I.credentials ? { ...I.credentials } : {};
   const r = new RFB($('#screen'), c, { shared: true, credentials: creds }); rfb = r;
@@ -37,6 +37,7 @@ function connect() {
     if (rfb !== r) return; rfb = null; const err = c.error; if (ended) return;
     const again = el('button', { class: 'pri', onclick: () => { tries = 0; connect(); } }, 'Erneut verbinden');
     if (authFail || (err && ['auth', 'blocked', 'mitm'].includes(err.code))) { const p = el('button', { class: 'pri', onclick: async () => { const x = await ask('Passwort', 'Passwort neu eingeben', '', true); if (!x) return; if (I.credentials) I.credentials.password = x.value; await call('password', x.value, x.remember); tries = 0; connect(); } }, 'Passwort neu eingeben'); overlay('Anmeldung nicht möglich', authFail ? `Der Server hat die Anmeldung abgelehnt (${authFail}).` : err.message, p, closeBtn()); return; }
+    if (err && ['session', 'denied', 'busy', 'noask'].includes(err.code)) { again.textContent = 'Erneut anfragen'; overlay(err.code === 'session' ? 'Erlaubnis abgelaufen' : 'Keine Erlaubnis', err.message, again, closeBtn()); return; }
     tries++; const wait = Math.min(15, 2 ** (tries - 1)); overlay(ready ? 'Verbindung unterbrochen' : 'Keine Verbindung', `${err ? err.message : 'Die Gegenstelle hat die Verbindung beendet.'} Neuer Versuch in ${wait} s …`, again, closeBtn()); retryT = setTimeout(connect, wait * 1000);
   });
   call('chan-open', c.id, monitor).catch(fail);
@@ -120,12 +121,12 @@ $('#keys').onclick = () => { const X = { ctrl: 0xffe3, alt: 0xffe9, win: 0xffeb,
   openMenu($('#keys'), isMac() ? [{ t: 'Cmd + Tab (App wechseln)', f: () => press(m.cmd, X.tab) }, { t: 'Cmd + Leertaste (Spotlight)', f: () => press(m.cmd, 0x20) }, { t: 'Cmd + Q (App beenden)', f: () => press(m.cmd, 0x71) }, { t: 'Cmd + Option + Esc (Sofort beenden)', f: () => press(m.cmd, m.option, X.esc) }, { t: 'Ctrl + ↑ (Mission Control)', f: () => press(X.ctrl, 0xff52) }]
     : [{ t: 'Strg + Alt + Entf', f: () => { if (I.own) call('sas').catch(fail); else { rfb?.sendCtrlAltDel(); rfb?.focus(); } } }, { t: 'Windows-Taste', f: () => press(X.win) }, { t: 'Alt + Tab', f: () => press(X.alt, X.tab) }, { t: 'Alt + F4', f: () => press(X.alt, 0xffc1) }, { t: 'Task-Manager (Strg + Umschalt + Esc)', f: () => press(X.ctrl, X.shift, X.esc) }, { t: 'Windows + D (Desktop)', f: () => press(X.win, 0x64) }, { t: 'Windows + L (Sperren)', f: () => press(X.win, 0x6c) }]); };
 $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => { opt({ quality: v }); if (rfb) rfb.qualityLevel = v; }; const cross = (I.platform === 'darwin') !== isMac(); const cc = I.conn.ctrlCmd ?? cross;
-  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', I.own && { t: 'Auf Fernseher zeigen …', f: () => tv().catch(fail) }, { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
+  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', I.own && I.tv && { t: 'Auf Fernseher zeigen …', f: () => tv().catch(fail) }, { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
 
 async function tv() {
   if (!(await call('s-tv-state')).configured) { toast('Bitte zuerst im Hauptfenster unter „Fernseher“ Home Assistant verbinden.'); return; }
   const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
-  try { await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor })); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
+  try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o))); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
 }
 
 // --- Vollbild ---
@@ -170,7 +171,7 @@ function job(j) {
   b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'nm grow' }, `${j.kind === 'up' ? '↑' : '↓'} ${j.name || 'Vorbereitung …'}`), run ? el('button', { onclick: () => call('cancel-transfer', j.id) }, 'Abbrechen') : j.state === 'fertig' && j.target ? el('button', { onclick: () => call('reveal', j.id) }, 'Anzeigen') : null), run ? el('progress', { max: j.total || 1, value: j.done }) : el('span', { class: j.state === 'fehler' ? 'bad sel' : 'dim' }, j.state === 'fehler' ? j.error : j.state === 'fertig' ? `Fertig, ${size(j.total)}` : 'Abgebrochen'));
   if (!run) { if (j.kind === 'up' && FI.ready && !$('#files').hidden) nav(FI.dir).catch(() => {}); if (j.state === 'fehler') toast(`Übertragung fehlgeschlagen: ${j.error}`); }
 }
-on('session', (ev, d) => { if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
+on('session', (ev, d) => { if (ev === 'ask-code') overlay('Bitte am anderen PC erlauben', el('span', {}, 'Dort erscheint eine Frage mit dieser Zahl:', el('b', { class: 'code' }, d), 'Stimmt sie überein, dort auf „Ja“ klicken.'), closeBtn()); else if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
 
 I = await call('init'); document.title = I.conn.name || I.conn.host; monitor = I.monitor || ''; $('#scale').value = I.conn.scale || 'fit'; $('#fbtn').hidden = !I.hasFiles;
 setMonitors([]); monitor = I.monitor || ''; if (I.own && I.monitors.length) setMonitors(I.monitors); else if (!I.own && (I.conn.regions?.length || I.monitors.length)) { const keep = monitor; const l = I.conn.regions?.length ? I.conn.regions : I.monitors; const w = setInterval(() => { if (ready) { clearInterval(w); setMonitors(frac(l)); if (monitors.some((m) => m.id === keep)) pick(keep); } }, 200); }

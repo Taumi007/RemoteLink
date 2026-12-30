@@ -1,23 +1,37 @@
-// Auswahl der Fernseher, gemeinsam für das Hauptfenster und die Sitzung
+// Auswahl der Fernseher, gemeinsam für Hauptfenster, Sitzung und Infobereich
 import { el, toast } from './dom.js';
 const since = (t) => { const d = new Date(typeof t === 'number' && t < 1e12 ? t * 1000 : t); return Number.isNaN(+d) ? '' : ` seit ${d.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' })}`; };
-const sel = (label, val, opts, set) => { const s = el('select', {}, ...opts.map(([v, t]) => el('option', { value: v, selected: v === val }, t))); s.onchange = () => set(Number(s.value)); return el('label', { class: 'f grow' }, el('span', {}, label), s); };
-// Bild- und Toneinstellungen; gelten ab der nächsten Übertragung
-export function tvOptions(o, save) {
-  const f = (k) => (v) => save({ [k]: v }).catch((e) => toast(e.message));
-  return el('div', { class: 'row wrap' }, sel('Ton', o.audio, [[1, 'Fernseher + PC'], [2, 'Nur Fernseher'], [0, 'Nur PC']], f('audio')), sel('Auflösung', o.height, [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']], f('height')),
-    sel('Bilder pro Sekunde', o.fps, [[30, '30'], [60, '60']], f('fps')), sel('Bildqualität', o.kbit, [[3000, 'Sparsam'], [8000, 'Ausgewogen'], [16000, 'Hoch'], [30000, 'Sehr hoch']], f('kbit')));
+const sel = (label, val, opts, set) => { const s = el('select', {}, ...opts.map(([v, t]) => el('option', { value: v, selected: v === val }, t))); s.onchange = () => Promise.resolve(set(s.value)).catch((e) => toast(e.message)); return el('label', { class: 'f grow' }, el('span', {}, label), s); };
+export async function monitorSelect(call) {
+  const ms = await call('tv-monitors').catch(() => null); if (!ms) return null;
+  return el('select', { 'aria-label': 'Monitor' }, ...ms.map((m, i) => el('option', { value: m.id, selected: m.primary }, `Monitor ${i + 1} (${m.w}×${m.h})${m.primary ? ' – Hauptmonitor' : ''}`)), ...(ms.length > 1 ? [el('option', { value: '*' }, 'Alle Monitore')] : []));
 }
-const info = (s) => (s ? ` · ${s.w}×${s.h}, ${s.fps} Bilder/s, ${s.delay} ms Puffer${s.muted ? ' · Der Fernseher erlaubt keinen Ton' : ''}` : '');
-export async function tvList(call, box, startArgs) {
+export function soundSelect(o, speakers, save) {
+  const l = [['1', 'Fernseher + PC'], ['2', 'Nur Fernseher'], ['0', 'Nur PC'], ...speakers.map((s) => [`s:${s.id}`, `Sonos: ${s.name}`])]; if (o.speaker && !speakers.some((s) => s.id === o.speaker.id)) l.push([`s:${o.speaker.id}`, `Sonos: ${o.speaker.name} (nicht da)`]);
+  return sel('Ton', o.speaker ? `s:${o.speaker.id}` : String(o.audio), l, (v) => save(v.startsWith('s:') ? { speaker: { id: v.slice(2), name: speakers.find((s) => s.id === v.slice(2))?.name || '' } } : { audio: Number(v), speaker: null }));
+}
+// Bildeinstellungen; gelten ab der nächsten Übertragung
+export function tvOptions(o, save) {
+  const n = (k) => (v) => save({ [k]: Number(v) }); const t = (l) => l.map(([v, x]) => [String(v), x]);
+  return [sel('Auflösung', String(o.height), t([[720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']]), n('height')), sel('Bilder pro Sekunde', String(o.fps), t([[15, '15'], [30, '30'], [60, '60']]), n('fps')), sel('Bildqualität', String(o.kbit), t([[3000, 'Sparsam'], [8000, 'Ausgewogen'], [16000, 'Hoch'], [30000, 'Sehr hoch']]), n('kbit'))];
+}
+function info(s) {
+  if (!s || !s.mode) return ''; if (s.mode !== 'video') return `Einzelbilder ohne Ton: ${s.mode}`; if (!s.tv) return 'Video startet …';
+  return `${s.tv.w}×${s.tv.h} · Fernseher ${s.tv.fps} Bilder/s${s.pc ? ` · PC ${s.pc.fps} (${s.pc.hw ? 'Hardware' : 'Software'})` : ''} · ${s.tv.delay} ms Puffer${s.tv.muted ? ' · Der Fernseher erlaubt keinen Ton' : ''}`;
+}
+export async function tvList(call, box, startArgs, got) {
+  let timer = 0;
   const load = async () => {
-    const [l, st] = await Promise.all([call('tv-displays'), call('tv-status').catch(() => ({}))]);
+    clearTimeout(timer); const [r, st] = await Promise.all([call('tv-displays'), call('tv-status').catch(() => ({}))]); const l = r.displays; if (got) got(r);
     if (!l.length) { box.replaceChildren(el('div', { class: 'empty' }, 'In Restaurant Signage ist noch kein Fernseher eingerichtet.')); return; }
     box.replaceChildren(...l.map((d) => {
-      const act = (text, cls, wait, fn) => { const b = el('button', { class: cls }, text); b.onclick = async () => { b.disabled = true; b.textContent = wait; try { await fn(); } catch (e) { toast(e.message, 8000); } await load().catch((e) => toast(e.message)); setTimeout(() => { if (box.isConnected) load().catch(() => {}); }, 8000); }; return b; };
-      return el('div', { class: 'item' }, el('span', { class: `dot${d.online ? ' on' : ''}`, title: d.online ? 'erreichbar' : 'nicht erreichbar' }), el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, d.cast ? `Zeigt „${d.cast.title || 'PC'}“${since(d.cast.since)}${info(st[d.id])}` : [d.group, d.online ? '' : 'nicht erreichbar'].filter(Boolean).join(' · ') || 'Signage')),
+      const act = (text, cls, wait, fn) => { const b = el('button', { class: cls }, text); b.onclick = async () => { b.disabled = true; b.textContent = wait; try { const x = await fn(); if (x && x.note) toast(x.note, 8000); } catch (e) { toast(e.message, 8000); } await load().catch((e) => toast(e.message)); }; return b; };
+      const live = d.cast && info(st[d.id]);
+      return el('div', { class: 'item' }, el('span', { class: `dot${d.online ? ' on' : ''}`, title: d.online ? 'erreichbar' : 'nicht erreichbar' }), el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, d.cast ? `Zeigt „${d.cast.title || 'PC'}“${since(d.cast.since)}` : [d.group, d.online ? '' : 'nicht erreichbar'].filter(Boolean).join(' · ') || 'Signage'), live ? el('div', { class: 'sub live', title: live }, live) : null),
         d.cast ? act('Beenden', '', 'Endet …', () => call('tv-stop', d.id)) : null, d.online ? act('Zeigen', 'pri', 'Startet …', () => call('tv-start', { displays: [d.id], ...startArgs() })) : null);
     }));
+    // Solange etwas läuft, die Messwerte frisch halten
+    if (l.some((d) => d.cast)) timer = setTimeout(function again() { if (!box.isConnected) return; if (document.hidden || box.querySelector('button:disabled') || !box.offsetParent) { timer = setTimeout(again, 3000); return; } load().catch(() => {}); }, 3000);
   };
   await load(); return load;
 }
