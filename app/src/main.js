@@ -121,7 +121,7 @@ T('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() 
 T('open-home', () => { tray.hide(); showHome(); });
 H('tv-link', async ({ monitor }) => { await source.ensure().catch(() => {}); clipboard.writeText(await cast.link({ monitor })); }); H('tv-links-stop', () => cast.stopLinks());
 T('tv-pin', (id, code) => cast.pin(String(id), code)); H('tv-log', () => { const t = cast.airLog(); if (!t) throw new Error('Es gibt noch kein Protokoll. Versuche zuerst, das Bild per AirPlay zu zeigen.'); clipboard.writeText(t); });
-H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(id)); app.on('before-quit', () => cast.closeAll());
+H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(id)); let closed = false; app.on('before-quit', (e) => { if (closed || !cast.direct()) return; e.preventDefault(); closed = true; Promise.race([cast.closeAll(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {}).finally(() => app.quit()); });
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 

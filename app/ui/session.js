@@ -138,7 +138,7 @@ $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => 
 async function tv() {
   const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
   $('#tvlink').replaceChildren(linkRow((c, ...a) => call(`s-${c}`, ...a), () => ({ monitor })));
-  try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o), r.sonos.replace('unten', 'im Hauptfenster unter „Fernseher“'))); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
+  try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o), r.sonos)); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
 }
 
 // --- Vollbild ---

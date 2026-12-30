@@ -3,7 +3,7 @@
 // weiter; das Bild holt sich der Fernseher direkt vom PC.
 const { net: enet } = require('electron'); const nodeNet = require('net');
 const A = require('./link'); const net = require('./net'); const store = require('./store'); const features = require('./features'); const devices = require('./devices');
-const { Viewer } = require('./viewer'); const { CastSession } = require('./gcast'); const { AirplaySession } = require('./airplay'); const { AirSound } = require('./airsound'); const hap = require('./hap');
+const { Viewer } = require('./viewer'); const { CastSession } = require('./gcast'); const { AirplaySession } = require('./airplay'); const { AirSound } = require('./airsound'); const hap = require('./hap'); const sonos = require('./sonos');
 
 const running = new Map(); // Fernseher-ID -> { target, ticket }
 const plain = (a) => String(a || '').replace(/^::ffff:/, '');
@@ -56,12 +56,30 @@ async function status() {
 // Mehrere Fernseher können sich einen Lautsprecher teilen: erst mit dem letzten endet auch der Ton
 const keys = (x) => [x.ticket, ...(x.audio && ![...running.values()].some((y) => y !== x && y.audio === x.audio) ? [x.audio] : [])];
 const failed = new Map(); // Gerät -> warum die letzte Übertragung geendet hat
+// --- Ton auf Sonos, den diese App selbst steuert (ohne Home Assistant) ---
+const boxes = new Map(); // Ton-Ticket -> { ip, url, lost }
+async function release(ticket) { const b = boxes.get(ticket); if (!b || [...running.values()].some((x) => x.audio === ticket)) return; boxes.delete(ticket); if (!boxes.size) { clearInterval(guard); guard = 0; } await sonos.stop(b.ip, b.url).catch(() => {}); }
+// Endet das Bild am Fernseher selbst, erfährt die App das nur auf Nachfrage. Kurze Aussetzer (Neuladen) zählen nicht.
+let guard = 0; let checking = false;
+async function check() {
+  if (checking) return; checking = true;
+  try {
+    for (const [id, x] of [...running]) { const b = boxes.get(x.audio); if (!b || x.session) continue; const r = await talk(x.target, { op: 'status', tickets: [x.ticket] }).catch(() => ({})); x.lost = r.stats && r.stats[0] ? 0 : (x.lost || 0) + 1; if (x.lost >= 9 && running.get(id) === x) { running.delete(id); talk(x.target, { op: 'stop', tickets: [x.ticket, x.audio] }).catch(() => {}); await release(x.audio); } }
+  } finally { checking = false; }
+}
+async function playBox(box, audio, address, port, title) {
+  const host = LOOP.test(address) ? await sonos.ownFor(box.ip) : address; if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden.'); const url = `http://${host}:${port}/audio/${audio}.mp3`;
+  await sonos.play(box.ip, url, `RemoteLink: ${title || 'PC'}`); boxes.set(audio, { ip: box.ip, url }); if (!guard) guard = setInterval(() => check().catch(() => {}), 5000);
+}
+// Selbst gefundene Lautsprecher; was Home Assistant schon meldet, steht nicht doppelt in der Liste
+const ownBoxes = (l, ha, chosen) => l.filter((g) => !g.ips.some((ip) => ha.some((h) => h.ip === ip))).map((g) => ({ id: chosen && g.members.includes(chosen.id) ? chosen.id : g.id, name: g.name, ip: g.ip }));
 const isDirect = (id) => /^(gc|ap):/.test(id);
 // Fernseher aus Home Assistant und solche, die der PC selbst anspricht. Fällt eines aus, bleibt das andere benutzbar.
 async function displaysNow() {
-  const [h, d] = await Promise.all([state().configured ? fromHA().catch((e) => ({ displays: [], speakers: [], error: e.message })) : { displays: [], speakers: [] }, devices.list().catch(() => [])]);
+  const on = features.on('sonos'); const [h, d, z] = await Promise.all([state().configured ? fromHA().catch((e) => ({ displays: [], speakers: [], error: e.message })) : { displays: [], speakers: [] }, devices.list().catch(() => []), on ? sonos.list().catch(() => []) : []]);
   const own = d.filter((x) => KIND[x.kind]).map((x) => { const r = running.get(x.id); return { id: x.id, name: x.name, group: [KIND[x.kind], x.model].filter((t, i, l) => l.indexOf(t) === i).join(' · '), online: true, manual: !!x.manual, note: r ? '' : failed.get(x.id) || '', cast: r ? { title: r.title, since: r.since } : null }; });
-  if (h.error && !own.length) throw new Error(h.error); return { displays: [...h.displays, ...own], speakers: h.speakers, error: h.error || '', sonos: !features.on('sonos') || h.speakers.length ? '' : !state().configured ? 'Für den Ton auf Sonos muss unten Home Assistant verbunden sein. Danach erscheinen die Lautsprecher hier unter „Ton“.' : h.error ? '' : 'Home Assistant meldet gerade keine Sonos-Lautsprecher. Ist dort die Sonos-Integration eingerichtet und Restaurant Signage aktuell?' };
+  const speakers = [...h.speakers, ...ownBoxes(z, h.speakers, options().speaker)];
+  if (h.error && !own.length) throw new Error(h.error); return { displays: [...h.displays, ...own], speakers, error: h.error || '', sonos: !on || speakers.length ? '' : 'Kein Sonos-Lautsprecher gefunden. Er muss eingeschaltet und im gleichen Netz sein, und in der Sonos-App muss unter „Datenschutz & Sicherheit“ UPnP eingeschaltet sein.' };
 }
 const KIND = { gc: 'Google Cast', ap: 'AirPlay' };
 // --- AirPlay: Schlüssel dieses PCs, gekoppelte Fernseher, Protokoll für die Fehlersuche ---
@@ -106,17 +124,23 @@ async function startDirect(id, args, air = null) {
   const dev = (await devices.list()).find((d) => d.id === id); if (!dev) throw new Error('Das Gerät ist nicht mehr da.'); if (monitor === '*') throw new Error('Bitte einen einzelnen Monitor wählen. „Alle Monitore“ geht hier nicht.');
   const port = target ? target.port : store.settings().serverPort; const { speaker, ...o } = options(); const opts = { ...o, height: Math.min(o.height, 1080), fps: Math.min(o.fps, 30), kbit: Math.min(o.kbit, 10000) };
   if (running.has(id)) await stop(id); failed.delete(id); if (dev.kind === 'ap' && !air) { air = await airConnect(dev, args); if (!air) return { pin: { id, name: dev.name } }; }
-  let t; try { t = await begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts }); } catch (e) { if (air) air.close(); throw e; } let snd = null; const revoke = () => talk(target, { op: 'stop', tickets: t.tickets }).catch(() => {}); let viewer; let session;
+  let t; let box = null; let note = '';
+  try {
+    if (speaker && features.on('sonos')) { box = sonos.find(await sonos.list(true), speaker.id) || (state().configured ? (await fromHA().catch(() => ({ speakers: [] }))).speakers.find((s) => s.id === speaker.id) : null) || null; if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; }
+    const ask = (b) => begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts: b ? { ...opts, audio: 2, speaker: true } : opts, ...(b ? { speaker: b.ip } : {}) }); t = await ask(box);
+    if (box) try { await playBox(box, t.audio, t.address, port, title); } catch (e) { note = `Der Ton auf „${box.name}“ startet nicht: ${e.message} Er läuft am Fernseher.`; box = null; await talk(target, { op: 'stop', tickets: [...t.tickets, t.audio] }).catch(() => {}); t = await ask(null); }
+  } catch (e) { if (air) air.close(); throw e; } if (box) opts.audio = 0; let snd = null; const revoke = async () => { if (t.audio) await release(t.audio); await talk(target, { op: 'stop', tickets: t.audio ? [...t.tickets, t.audio] : t.tickets }).catch(() => {}); }; let viewer; let session;
   try {
     viewer = new Viewer(`http://${LOOP.test(t.address) ? '127.0.0.1' : t.address}:${port}/cast/${t.tickets[0]}`, opts.audio !== 0);
     const c = await new Promise((res, rej) => { const k = setTimeout(() => rej(new Error('Der PC liefert kein Video. Ist er gesperrt oder RemoteLink dort nicht installiert?')), 25000); viewer.once('config', (x) => { clearTimeout(k); res(x); }); viewer.once('end', (x) => { clearTimeout(k); rej(new Error(x || 'Der PC hat die Übertragung beendet.')); }); });
     if (air) { session = air; if (opts.audio !== 0) { snd = new AirSound(viewer); } await air.open(viewer, { fps: opts.fps, sound: snd && snd.source() }); } else { session = new CastSession({ host: dev.host, port: dev.port, viewer, fps: opts.fps, kbit: opts.kbit, width: c.width, height: c.height }); await session.open(); }
   } catch (e) { if (air) { log('Fehler', e.message); air.close(); } if (snd) snd.close(); if (viewer) viewer.close(); await revoke(); throw e; }
-  const x = { target, ticket: t.tickets[0], session, title, since: Date.now() }; running.set(id, x);
+  const x = { target, ticket: t.tickets[0], audio: t.audio, session, title, since: Date.now() }; running.set(id, x);
   const done = (why) => { if (snd) snd.close(); if (air) log('Ende', why); if (running.get(id) === x) running.delete(id); if (why) failed.set(id, why); revoke(); }; if (session.over) done('Der Fernseher hat die Übertragung beendet.'); else session.on('end', done);
-  return { note: speaker && features.on('sonos') ? `Der Ton läuft bei ${KIND[dev.kind]} am Fernseher, nicht über Sonos.` : '' };
+  return { note };
 }
-function closeAll() { for (const x of running.values()) if (x.session) x.session.close(); }
+// Beim Beenden der App: Direkte Übertragungen enden, ihr Lautsprecher bekommt vorher seinen alten Zustand zurück
+async function closeAll() { const l = [...running].filter(([, x]) => x.session); for (const [id] of l) running.delete(id); await Promise.all(l.map(([, x]) => (x.audio ? release(x.audio) : null))); for (const [, x] of l) x.session.close(); }
 
 // target = null: dieser PC
 async function start({ displays, monitor, title, target = null }) {
@@ -124,20 +148,21 @@ async function start({ displays, monitor, title, target = null }) {
   const direct = displays.filter(isDirect); displays = displays.filter((d) => !isDirect(d));
   if (direct.length) { const r = await Promise.all(direct.map((d) => startDirect(d, { monitor, title, target }))); if (!displays.length) return { failed: 0, note: r[0].note, pin: r.map((x) => x.pin).find(Boolean) }; }
   const port = target ? target.port : store.settings().serverPort;
-  const { speaker, ...opts } = options(); let box = null; let note = '';
-  if (speaker && features.on('sonos')) { box = (await fromHA()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
+  const { speaker, ...opts } = options(); let box = null; let own = false; let note = '';
+  if (speaker && features.on('sonos')) { box = sonos.find(await sonos.list(true), speaker.id); own = !!box; if (!box) box = (await fromHA()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
   const t = await begin(target, port, { op: 'start', count: displays.length, monitor: monitor || '', opts, ...(box ? { speaker: box.ip } : {}) });
   const revoke = (l) => talk(target, { op: 'stop', tickets: l }).catch(() => {});
   try {
     const host = LOOP.test(t.address) ? await ownAddress() : t.address;
     if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden. Bitte in der Verbindung seine IPv4-Adresse eintragen.');
-    const r = await api('cast', { title, casts: displays.map((d, i) => ({ display: d, url: `http://${host}:${port}/cast/${t.tickets[i]}` })), ...(t.audio ? { audio: { speaker: box.id, url: `http://${host}:${port}/audio/${t.audio}.mp3`, format: 'mp3' } } : {}) });
-    const failed = [];
-    displays.forEach((d, i) => { const x = (r.results || []).find((y) => y.display === d); if (x && x.delivered) { const old = running.get(d); if (old) talk(old.target, { op: 'stop', tickets: keys(old) }).catch(() => {}); running.set(d, { target, ticket: t.tickets[i], audio: t.audio }); } else failed.push(t.tickets[i]); });
+    const r = await api('cast', { title, casts: displays.map((d, i) => ({ display: d, url: `http://${host}:${port}/cast/${t.tickets[i]}` })), ...(t.audio && !own ? { audio: { speaker: box.id, url: `http://${host}:${port}/audio/${t.audio}.mp3`, format: 'mp3' } } : {}) });
+    const failed = []; const replaced = [];
+    displays.forEach((d, i) => { const x = (r.results || []).find((y) => y.display === d); if (x && x.delivered) { const old = running.get(d); if (old) { const k = keys(old); replaced.push(old.audio); talk(old.target, { op: 'stop', tickets: k }).catch(() => {}); } running.set(d, { target, ticket: t.tickets[i], audio: t.audio }); } else failed.push(t.tickets[i]); });
     if (failed.length) await revoke(failed);
     if (failed.length === displays.length) throw new Error('Der Fernseher ist gerade nicht erreichbar. Ist er eingeschaltet?');
-    if (box && !(r.audio && r.audio.delivered)) { note = `Der Ton auf „${box.name}“ startet nicht${r.audio && r.audio.message ? `: ${r.audio.message}` : '. Unterstützt deine Signage-Version schon Sonos?'}`; if (t.audio) await revoke([t.audio]); }
-    return { failed: failed.length, note };
+    if (own) try { await playBox(box, t.audio, t.address, port, title); } catch (e) { note = `Der Ton auf „${box.name}“ startet nicht: ${e.message}`; await revoke([t.audio]); }
+    else if (box && !(r.audio && r.audio.delivered)) { note = `Der Ton auf „${box.name}“ startet nicht${r.audio && r.audio.message ? `: ${r.audio.message}` : '. Unterstützt deine Signage-Version schon Sonos?'}`; if (t.audio) await revoke([t.audio]); }
+    for (const a of replaced) await release(a); return { failed: failed.length, note };
   } catch (e) { if (![...running.values()].some((x) => t.tickets.includes(x.ticket))) await revoke(t.audio ? [...t.tickets, t.audio] : t.tickets); throw e; }
 }
 // Link zum Öffnen in einem beliebigen Browser im Netz. Er gehört dem ersten Gerät, das ihn öffnet.
@@ -154,10 +179,10 @@ async function link({ monitor, target = null }) {
 async function stopLinks() { const l = links.splice(0); await Promise.all(l.map((x) => talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {}))); return l.length; }
 async function stop(display) {
   const x = running.get(display); running.delete(display); failed.delete(display);
-  if (x && x.session) x.session.close(); if (isDirect(display)) { if (x) await talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {}); return; }
+  if (x && x.audio) await release(x.audio); if (x && x.session) x.session.close(); if (isDirect(display)) { if (x) await talk(x.target, { op: 'stop', tickets: keys(x) }).catch(() => {}); return; }
   // Zuerst am PC sperren: Das wirkt auch, wenn Home Assistant nicht antwortet
   if (x) await talk(x.target, { op: 'stop', tickets: keys(x) }).catch(() => {});
   await api('stop', { displays: [display] });
 }
 const state = () => ({ url: store.settings().haUrl || '', options: options(), configured: !!(store.settings().haUrl && store.secret('haKey')) });
-module.exports = { closeAll, pin, airLog, busy: () => [...running.values()].some((x) => x.session), addDevice: devices.add, removeDevice: devices.remove, state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };
+module.exports = { closeAll, pin, airLog, busy: () => [...running.values()].some((x) => x.session) || boxes.size > 0, direct: () => [...running.values()].some((x) => x.session), addDevice: devices.add, removeDevice: devices.remove, state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };
