@@ -6,9 +6,10 @@ export async function monitorSelect(call) {
   const ms = await call('tv-monitors').catch(() => null); if (!ms) return null;
   return el('select', { 'aria-label': 'Monitor' }, ...ms.map((m, i) => el('option', { value: m.id, selected: m.primary }, `Monitor ${i + 1} (${m.w}×${m.h})${m.primary ? ' – Hauptmonitor' : ''}`)), ...(ms.length > 1 ? [el('option', { value: '*' }, 'Alle Monitore')] : []));
 }
-export function soundSelect(o, speakers, save) {
+export function soundSelect(o, speakers, save, hint = '') {
   const l = [['1', 'Fernseher + PC'], ['2', 'Nur Fernseher'], ['0', 'Nur PC'], ...speakers.map((s) => [`s:${s.id}`, `Sonos: ${s.name}`])]; if (o.speaker && !speakers.some((s) => s.id === o.speaker.id)) l.push([`s:${o.speaker.id}`, `Sonos: ${o.speaker.name} (nicht da)`]);
-  return sel('Ton', o.speaker ? `s:${o.speaker.id}` : String(o.audio), l, (v) => save(v.startsWith('s:') ? { speaker: { id: v.slice(2), name: speakers.find((s) => s.id === v.slice(2))?.name || '' } } : { audio: Number(v), speaker: null }));
+  const s = sel('Ton', o.speaker ? `s:${o.speaker.id}` : String(o.audio), l, (v) => save(v.startsWith('s:') ? { speaker: { id: v.slice(2), name: speakers.find((s) => s.id === v.slice(2))?.name || '' } } : { audio: Number(v), speaker: null }));
+  if (hint) s.append(el('small', { class: 'dim' }, hint)); return s;
 }
 // Bildeinstellungen; gelten ab der nächsten Übertragung
 export function tvOptions(o, save) {

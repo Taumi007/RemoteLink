@@ -117,7 +117,7 @@ async function typeClip() {
   const t = (await call('clip-text')).replace(/\r\n?/g, '\n'); if (!t) { toast('Die Zwischenablage enthält keinen Text.'); return; } if (t.length > 5000) { toast('Der Text ist zum Eintippen zu lang (höchstens 5000 Zeichen).'); return; }
   const r = rfb; r?.focus(); let n = 0; for (const ch of t) { if (rfb !== r || !r) return; const k = charKeysym(ch); if (k) { r.sendKey(k, '', true); r.sendKey(k, '', false); } if (++n % 5 === 0) await sleep(20); }
 }
-const drawPrivacy = (p) => { const b = $('#priv'); b.hidden = !p.can; b.textContent = p.on ? 'Dort ausgeblendet' : 'Dort ausblenden'; b.setAttribute('aria-pressed', p.on); }; $('#priv').onclick = () => { call('privacy', $('#priv').getAttribute('aria-pressed') !== 'true').then(() => rfb?.focus()).catch(fail); };
+const drawPrivacy = (p) => { const b = $('#priv'); b.hidden = !p.can; b.textContent = p.on ? 'Dort ausgeblendet' : 'Dort ausblenden'; b.setAttribute('aria-pressed', p.on); b.classList.toggle('pri', p.on); }; $('#priv').onclick = () => { call('privacy', $('#priv').getAttribute('aria-pressed') !== 'true').then(() => rfb?.focus()).catch(fail); };
 $('#paste').onclick = () => typeClip().catch(fail);
 
 // --- Menüs ---
@@ -138,7 +138,7 @@ $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => 
 async function tv() {
   const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
   $('#tvlink').replaceChildren(linkRow((c, ...a) => call(`s-${c}`, ...a), () => ({ monitor })));
-  try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o))); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
+  try { const s = await call('s-tv-state'); let drawn = false; await tvList((c, ...a) => call(`s-${c}`, ...a), l, () => ({ monitor }), (r) => { if (!drawn) { drawn = true; $('#tvs').replaceChildren(soundSelect(s.options, r.speakers, (o) => call('s-tv-options', o), r.sonos.replace('unten', 'im Hauptfenster unter „Fernseher“'))); } }); } catch (e) { l.replaceChildren(el('div', { class: 'empty bad' }, e.message)); }
 }
 
 // --- Vollbild ---

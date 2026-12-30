@@ -61,7 +61,7 @@ const isDirect = (id) => /^(gc|ap):/.test(id);
 async function displaysNow() {
   const [h, d] = await Promise.all([state().configured ? fromHA().catch((e) => ({ displays: [], speakers: [], error: e.message })) : { displays: [], speakers: [] }, devices.list().catch(() => [])]);
   const own = d.filter((x) => KIND[x.kind]).map((x) => { const r = running.get(x.id); return { id: x.id, name: x.name, group: [KIND[x.kind], x.model].filter((t, i, l) => l.indexOf(t) === i).join(' · '), online: true, manual: !!x.manual, note: r ? '' : failed.get(x.id) || '', cast: r ? { title: r.title, since: r.since } : null }; });
-  if (h.error && !own.length) throw new Error(h.error); return { displays: [...h.displays, ...own], speakers: h.speakers, error: h.error || '' };
+  if (h.error && !own.length) throw new Error(h.error); return { displays: [...h.displays, ...own], speakers: h.speakers, error: h.error || '', sonos: !features.on('sonos') || h.speakers.length ? '' : !state().configured ? 'Für den Ton auf Sonos muss unten Home Assistant verbunden sein. Danach erscheinen die Lautsprecher hier unter „Ton“.' : h.error ? '' : 'Home Assistant meldet gerade keine Sonos-Lautsprecher. Ist dort die Sonos-Integration eingerichtet und Restaurant Signage aktuell?' };
 }
 const KIND = { gc: 'Google Cast', ap: 'AirPlay' };
 // --- AirPlay: Schlüssel dieses PCs, gekoppelte Fernseher, Protokoll für die Fehlersuche ---
