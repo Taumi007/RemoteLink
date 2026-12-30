@@ -73,3 +73,4 @@ ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 body.mini { padding: 14px; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line); } body.mini .list { overflow: auto; flex: 1; align-content: start; } body.mini .item { padding: 9px 10px; gap: 9px; flex-wrap: wrap; } body.mini .item button { padding: 4px 10px; } body.mini .item .grow { min-width: 120px; }
 details > summary { font-weight: 650; } details[open] > summary { margin-bottom: 10px; } details.box form:not(.row) { display: grid; gap: 12px; }
 textarea { resize: vertical; } #found .item, #list .item { flex-wrap: wrap; }
+#obox .count { font-variant-numeric: tabular-nums; margin: 0 0 14px; }

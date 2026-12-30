@@ -20,7 +20,7 @@ jobs:
       - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core
       - run: go vet -unsafeptr=false . && go test .
         working-directory: server
-      - run: npm version 1.6.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
+      - run: npm version 1.6.1 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
       - name: Alte Serverfassung bauen, App still installieren
         run: |
           (cd ../server && go build -ldflags "-H windowsgui -X main.version=0.9.0 -X main.releaseURL=http://127.0.0.1:8099/" -o ../dist/alt.exe .)
@@ -35,3 +35,21 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bilder, path: bilder, if-no-files-found: ignore }
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run dist:mac
+      - name: Paket prüfen und starten
+        run: |
+          for a in arm64 x64; do
+            mkdir -p ../m/$a && ditto -xk ../dist/RemoteLink-Mac-*-$a.zip ../m/$a
+            codesign --verify --deep --strict ../m/$a/RemoteLink.app
+            dwarfdump --uuid ../m/$a/RemoteLink.app/Contents/MacOS/RemoteLink node_modules/electron/dist/Electron.app/Contents/MacOS/Electron
+          done
+          ../m/arm64/RemoteLink.app/Contents/MacOS/RemoteLink & P=$!
+          sleep 12; kill -0 $P && echo "ok App läuft"; kill $P

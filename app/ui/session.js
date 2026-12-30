@@ -21,8 +21,16 @@ on('chan', (id, ev, d) => {
 // --- Verbindung ---
 function overlay(title, text, ...btns) { const o = $('#over'); o.hidden = !title; if (title) $('#obox').replaceChildren(el('h2', {}, title), text ? el('p', { class: 'sel' }, text) : '', btns.length ? el('div', { class: 'row' }, ...btns) : ''); }
 const closeBtn = () => el('button', { onclick: () => window.close() }, 'Schließen');
+// Rückwärts zählen und dabei nur die Zeile ändern; das Feld selbst bleibt über alle Versuche stehen
+function waitRetry(title, text, sec, again) {
+  let line = $('#obox .count');
+  if (line) { const p = $('#obox p'); if (p.textContent !== text) p.textContent = text; } else { overlay(title, text, again, closeBtn()); line = el('div', { class: 'count dim' }); $('#obox p').after(line); }
+  const end = Date.now() + sec * 1000; clearInterval(retryT);
+  const tick = () => { const s = Math.ceil((end - Date.now()) / 1000); line.textContent = s > 0 ? `Neuer Versuch in ${s} s` : 'Neuer Versuch läuft …'; if (s <= 0) connect(); };
+  tick(); retryT = setInterval(tick, 250);
+}
 function connect() {
-  clearTimeout(retryT); ready = false; let authFail = null;
+  clearInterval(retryT); ready = false; let authFail = null;
   if (tries === 0) overlay(I.ask ? 'Anfrage wird gesendet …' : 'Verbindung wird aufgebaut …', I.conn.name || I.conn.host);
   const c = new Chan(); chan = c;
   const creds = I.credentials ? { ...I.credentials } : {};
@@ -38,7 +46,7 @@ function connect() {
     const again = el('button', { class: 'pri', onclick: () => { tries = 0; connect(); } }, 'Erneut verbinden');
     if (authFail || (err && ['auth', 'blocked', 'mitm'].includes(err.code))) { const p = el('button', { class: 'pri', onclick: async () => { const x = await ask('Passwort', 'Passwort neu eingeben', '', true); if (!x) return; if (I.credentials) I.credentials.password = x.value; await call('password', x.value, x.remember); tries = 0; connect(); } }, 'Passwort neu eingeben'); overlay('Anmeldung nicht möglich', authFail ? `Der Server hat die Anmeldung abgelehnt (${authFail}).` : err.message, p, closeBtn()); return; }
     if (err && ['session', 'denied', 'busy', 'noask'].includes(err.code)) { again.textContent = 'Erneut anfragen'; overlay(err.code === 'session' ? 'Erlaubnis abgelaufen' : 'Keine Erlaubnis', err.message, again, closeBtn()); return; }
-    tries++; const wait = Math.min(15, 2 ** (tries - 1)); overlay(ready ? 'Verbindung unterbrochen' : 'Keine Verbindung', `${err ? err.message : 'Die Gegenstelle hat die Verbindung beendet.'} Neuer Versuch in ${wait} s …`, again, closeBtn()); retryT = setTimeout(connect, wait * 1000);
+    tries++; const wait = Math.min(15, 2 ** (tries - 1)); waitRetry(ready ? 'Verbindung unterbrochen' : 'Keine Verbindung', err ? err.message : 'Die Gegenstelle hat die Verbindung beendet.', wait, again);
   });
   call('chan-open', c.id, monitor).catch(fail);
 }

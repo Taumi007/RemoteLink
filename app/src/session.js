@@ -1,6 +1,6 @@
 'use strict';
 const { clipboard, dialog } = require('electron'); const { randomUUID } = require('crypto');
-const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store');
+const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow');
 
 const norm = (t) => t.replace(/\r\n/g, '\n');
 
@@ -12,14 +12,26 @@ class Session {
     this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
   }
   get own() { return this.conn.type === 'windows'; }
-  target() { return { host: this.conn.host, port: net.portOf(this.conn), password: this.password, token: this.token }; }
+  target() { return { host: this.at ? this.at.host : this.conn.host, port: this.at ? this.at.port : net.portOf(this.conn), password: this.password, token: this.token }; }
   // Ohne Passwort: einmal am anderen PC nachfragen, danach gilt die Erlaubnis für alle Kanäle
   async auth() {
     if (!this.ask || this.token) return;
-    if (!this.asking) this.asking = A.askSession(this.target(), require('os').hostname(), (c) => this.emit('ask-code', c), (s) => { this.askSock = s; }).then((t) => { this.token = t; }).finally(() => { this.asking = null; this.askSock = null; });
+    if (!this.asking) this.asking = this.reach(() => A.askSession(this.target(), require('os').hostname(), (c) => this.emit('ask-code', c), (s) => { this.askSock = s; })).then((t) => { this.token = t; }).finally(() => { this.asking = null; this.askSock = null; });
     await this.asking;
   }
   opened(p) { return p.catch((e) => { if (e.code === 'session') this.token = null; throw e; }); }
+  // Verbinden; antwortet dort niemand (mehr), den PC unter einer neuen Adresse suchen und einmal wiederholen
+  async reach(fn) {
+    try { return await this.opened(fn()); } catch (e) { if (this.closing || !follow.lost(e) || !await this.moved()) throw e; return this.opened(fn()); }
+  }
+  moved() {
+    if (!this.moving) this.moving = (async () => {
+      const t = this.target(); const at = await follow.locate({ ...this.conn, host: t.host, port: t.port }, this.token ? { token: this.token } : { password: this.password }); if (!at || this.closing) return false;
+      this.at = at; if (at.proven) this.keep(); this.emit('notice', `Der PC hat jetzt die Adresse ${at.host}.`); return true;
+    })().catch(() => false).finally(() => { this.moving = null; });
+    return this.moving;
+  }
+  keep() { if (this.at && follow.remember(this.conn, this.at) && this.onMoved) this.onMoved(); }
   emit(ev, d) { for (const w of this.windows) if (!w.isDestroyed()) w.webContents.send('session', ev, d); }
 
   attach(win) {
@@ -36,8 +48,8 @@ class Session {
     if (this.closing) return;
     if (this.own) {
       if (this.ctl && !this.ctl.sock.destroyed) return;
-      await this.auth(); const c = await this.opened(A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
-      store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now() });
+      await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
+      store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
       c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
       this.pushClip();
@@ -53,7 +65,7 @@ class Session {
   }
   setMonitors(m) { this.monitors = m; this.emit('monitors', m); }
   newFs() {
-    if (this.own) return this.auth().then(() => this.opened(A.Files.connect(this.target())));
+    if (this.own) return this.auth().then(() => this.reach(() => A.Files.connect(this.target())));
     if (!this.conn.ssh) return Promise.reject(new Error('Für Dateien bei dieser Verbindung „SSH“ einschalten (Verbindung bearbeiten).'));
     return Ssh.connect(sshTarget(this.conn, this.password));
   }
@@ -65,7 +77,7 @@ class Session {
     const c = { win }; this.chans.set(id, c);
     try {
       let s;
-      if (this.own) { await this.auth(); if (dead()) return; const r = await this.opened(A.open(this.target(), 'screen', { monitor: monitor || '' })); s = r.f.release(); } else s = await net.tcp(this.conn.host, net.portOf(this.conn), 10000);
+      if (this.own) { await this.auth(); if (dead()) return; const r = await this.reach(() => A.open(this.target(), 'screen', { monitor: monitor || '' })); s = r.f.release(); } else s = await net.tcp(this.conn.host, net.portOf(this.conn), 10000);
       if (this.chans.get(id) !== c || dead()) { s.destroy(); return; }
       c.sock = s; send('open');
       s.on('data', (d) => { if (!dead()) send('data', d); }); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); });

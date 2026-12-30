@@ -126,6 +126,6 @@ function drawOptions() {
 $('#updates').onchange = guard(() => call('settings', { updates: $('#updates').value })); for (const k of ['autostart', 'stay']) $(`#${k}`).onchange = guard(() => call('settings', { [k]: $(`#${k}`).checked }));
 call('update-state').then(drawUpdate); serverNote().catch(() => {});
 for (const n of document.querySelectorAll('nav button')) n.onclick = guard(async () => { for (const m of document.querySelectorAll('nav button')) if (m === n) m.setAttribute('aria-current', 'page'); else m.removeAttribute('aria-current'); for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== n.dataset.tab; if (n.dataset.tab === 'share') await shareTab(); if (n.dataset.tab === 'tv') await tvTab(); });
-$('#add').onclick = () => edit({ type: 'windows' }); $('#scan').onclick = guard(scan); $('#theme').onchange = guard(() => call('settings', { theme: $('#theme').value })); on('home', (ev, d) => { if (ev === 'update') drawUpdate(d); else refresh(); });
+$('#add').onclick = () => edit({ type: 'windows' }); $('#scan').onclick = guard(scan); $('#theme').onchange = guard(() => call('settings', { theme: $('#theme').value })); on('home', (ev, d) => { if (ev === 'update') drawUpdate(d); else { if (ev === 'moved') { toast(d.map((x) => `„${x.name}“ hat jetzt die Adresse ${x.host}.`).join(' '), 8000); refresh().then(scan); } else refresh(); } });
 let last = 0; window.addEventListener('focus', () => { if (Date.now() - last > 15000) { last = Date.now(); refresh(); } });
 refresh().then(scan).catch((e) => toast(e.message));

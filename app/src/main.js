@@ -5,7 +5,7 @@ const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
 const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
-const invite = require('./invite'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
+const invite = require('./invite'); const follow = require('./follow'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
 for (const f of ['disable-component-update', 'disable-background-networking', 'no-pings']) app.commandLine.appendSwitch(f);
@@ -48,7 +48,7 @@ async function connect(id, password, ask = false) {
   if (old) { const w = [...old.windows][0]; if (w.isMinimized()) w.restore(); w.focus(); return { ok: true }; }
   const pw = password !== undefined ? password : store.password(id);
   if (!ask && !pw && c.type !== 'vnc') return { needPassword: true };
-  const s = new Session(c, pw, (x) => { sessions.delete(x.id); if (home) home.webContents.send('home', 'refresh'); }, ask && c.type === 'windows'); sessions.set(s.id, s);
+  const s = new Session(c, pw, (x) => { sessions.delete(x.id); if (home) home.webContents.send('home', 'refresh'); }, ask && c.type === 'windows'); s.onMoved = () => { if (home) home.webContents.send('home', 'refresh'); }; sessions.set(s.id, s);
   store.patch(id, { lastUsed: Date.now() }); openWindow(s, c.monitor || ''); return { ok: true };
 }
 
@@ -99,7 +99,7 @@ H('remove', async (id) => {
   if (r.response === 0) store.remove(id);
 });
 H('connect', (id, pw, ask) => connect(id, pw, ask === true));
-H('discover', () => net.discover());
+H('discover', async () => { const found = await net.discover(); follow.refresh(found).then((m) => { if (m.length && home) home.webContents.send('home', 'moved', m); }).catch(logErr); return found; });
 H('ask-found', (d) => openGuest({ name: String(d.name), host: String(d.host), port: Number(d.port) || 5980 })); H('offer', (d) => invite.offer({ host: String(d.host), port: Number(d.port) || 5980 }));
 H('invite', async (o) => { const { link, view } = await invite.create(o); const t = `Einladung zu „${require('os').hostname()}“ ${view ? '(nur ansehen)' : '(fernsteuern)'}\n${link}\n\nLink öffnen oder in RemoteLink unter „Einladung annehmen“ einfügen. Gilt einmal, nur im gleichen Netz oder über VPN.`; clipboard.writeText(t); return link; });
 H('invite-status', () => invite.status()); H('invite-revoke', () => invite.revoke()); H('join', (t) => join(t));

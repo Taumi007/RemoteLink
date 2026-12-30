@@ -31,6 +31,9 @@ Bei Windows-PCs unter „Im Netzwerk gefunden“:
 - **Steuern anfragen**: Du möchtest den anderen PC steuern, dort muss jemand zustimmen.
 - **Um Hilfe bitten**: Der andere soll deinen PC steuern. Zuerst stimmt man dort zu, dann erscheint bei dir die Rückfrage mit der Zahl. Auf beiden PCs braucht es den normalen Server (nicht Mini) ab 1.6 und „Fernsteuern ohne Passwort nach Rückfrage“.
 
+### Neue IP-Adresse
+Bekommt ein gespeicherter Windows-PC eine andere Adresse (z. B. Kabel statt WLAN), findet RemoteLink ihn im Netz wieder und trägt die neue Adresse selbst ein. Das geht nur, wenn er sich mit dem gespeicherten Passwort ausweist. Über VPN funktioniert die Suche meist nicht.
+
 ## Mini-Server für alte PCs (ab Windows 7, auch 32 Bit)
 Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLink-Mini-Server-…-Windows7.exe`: eine einzelne kleine Datei, mit der sich der PC fernsteuern **lässt**.
 1. Datei auf dem alten PC starten und die Windows-Rückfrage bestätigen.

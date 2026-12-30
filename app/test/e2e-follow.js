@@ -1,0 +1,20 @@
+// Neue Adresse eines PCs, Rückwärtszähler: node test/e2e-follow.js <port> <cfg> <Testserver> <Ordner>
+const { launch, until } = require('./e2e-lib'); const { spawn } = require('child_process'); const fs = require('fs'); const path = require('path'); const assert = require('assert');
+const [,, port, cfg, server, out] = process.argv; const P = +port; const c = JSON.parse(fs.readFileSync(cfg)); const pw = process.env.PASS || 'geheim';
+(async () => {
+  const all = []; process.on('exit', () => all.forEach((x) => x.kill())); const run = async (p, o = {}) => { const f = path.join(out, `f${p}.json`); fs.writeFileSync(f, JSON.stringify({ ...c, port: p, ...o })); const s = spawn(server, [f], { env: { ...process.env, ASK: 'ja' } }); s.log = ''; s.stderr.on('data', (d) => { s.log += d; }); all.push(s); await until(() => /bereit/.test(s.log), 'Server'); return s; };
+  const one = await run(P); const { home, app, data, open } = await launch([{ id: 'w', type: 'windows', name: 'Büro', host: '127.0.0.1', port: P }, { id: 'n', type: 'windows', name: 'LAPTOP', host: '127.0.0.9', port: P + 8 }]);
+  const seen = (l) => app.evaluate((_, x) => { const r = process.mainModule.require; const q = r('path'); r(q.join(r('electron').app.getAppPath(), 'src/net.js')).discover = async () => x; }, l); const saved = (id) => JSON.parse(fs.readFileSync(path.join(data, 'remotelink.json'))).connections.find((x) => x.id === id);
+  const pc = (p, name = 'LAPTOP') => ({ type: 'windows', name, host: '127.0.0.1', port: p }); await seen([]);
+  // Ohne Schlüsselbund speichert der Testrechner keine Passwörter
+  await app.evaluate((_, p) => { const r = process.mainModule.require; r(r('path').join(r('electron').app.getAppPath(), 'src/store.js')).password = () => p; }, pw);
+  const w = await open('w'); await until(() => saved('w').pcid === c.salt, 'Kennung gemerkt'); console.log('ok Kennung gemerkt');
+  // Zähler
+  one.kill(); const seq = []; let node = null; await until(() => w.evaluate(() => !!document.querySelector('.count')), 'Zähler', 15000); await w.evaluate(() => { window.box = document.querySelector('#obox h2'); }); const t = Date.now(); while (Date.now() - t < 9000) { const m = /in (\d+) s/.exec(await w.textContent('.count')); if (m && seq.at(-1) !== +m[1]) seq.push(+m[1]); await w.waitForTimeout(40); }
+  node = await w.evaluate(() => window.box === document.querySelector('#obox h2') && window.box.isConnected); assert(node, 'Feld neu aufgebaut'); let ups = 0; for (let i = 1; i < seq.length; i++) if (seq[i] > seq[i - 1]) ups++; else assert.equal(seq[i], seq[i - 1] - 1); assert(ups <= 3, seq.join()); await w.screenshot({ path: path.join(out, 'count.png') }); console.log('ok zählt rückwärts, Feld bleibt stehen', seq.join());
+  // Fremder PC (andere Kennung) wird nicht übernommen, der richtige schon
+  await run(P + 1, { salt: Buffer.alloc(16, 7).toString('base64') }); const fake = await run(P + 2, { key: Buffer.alloc(32, 9).toString('base64') }); await seen([pc(P + 1), pc(P + 2)]); await until(() => /falsches Passwort/.test(fake.log), 'Betrüger geprüft', 20000); await w.waitForTimeout(500); assert.equal(saved('w').port, P); console.log('ok gleiche Kennung ohne passendes Passwort abgelehnt');
+  await run(P + 3); await seen([pc(P + 1), pc(P + 2), pc(P + 3)]); await until(() => w.evaluate(() => document.querySelector('#over').hidden), 'wieder verbunden', 25000); assert.equal(saved('w').port, P + 3); assert.equal((fake.log.match(/falsches Passwort/g) || []).length, 1); console.log('ok laufende Sitzung folgt dem PC, neue Adresse gespeichert');
+  // Beim Suchen in der Übersicht, ohne gemerkte Kennung über Name und Passwort
+  await home.click('#scan'); await until(() => saved('n').host === '127.0.0.1' && saved('n').port === P + 3, 'Übersicht', 15000); await until(() => home.evaluate(() => /LAPTOP“ hat jetzt/.test(document.querySelector('#toast')?.textContent)), 'Hinweis'); console.log('ok Suche trägt neue Adresse ein'); process.exit(0);
+})().catch((e) => { console.error('FEHLER', e.stack.slice(0, 700)); process.exit(1); });
