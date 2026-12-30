@@ -350,9 +350,16 @@ func (h *videoHub) serveVideo(w *wsConn, t *ticket, audio bool, wait time.Durati
 			if err != nil {
 				return
 			}
-			var st castStats
+			var st struct {
+				castStats
+				Key bool `json:"key"` // Bitte um ein Schlüsselbild (Google Cast, AirPlay)
+			}
 			if json.Unmarshal(b, &st) == nil {
-				if t.setStats(st) {
+				if st.Key {
+					h.tell("key", s)
+					continue
+				}
+				if t.setStats(st.castStats) {
 					h.shrink(s)
 				}
 			}

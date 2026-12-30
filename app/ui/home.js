@@ -70,19 +70,24 @@ async function shareTab() {
 // --- Fernseher ---
 async function tvTab() {
   const b = $('#tv'); const s = await call('tv-state'); const head = el('h1', {}, 'Auf Fernseher zeigen');
-  if (!s.configured) {
+  const ha = el('details', { class: 'box' }, el('summary', {}, s.configured ? 'Home Assistant ist verbunden' : 'Fernseher über Home Assistant (Restaurant Signage)'));
+  if (s.configured) { const off = el('button', {}, 'Home Assistant trennen'); off.onclick = guard(async () => { await call('tv-forget'); await tvTab(); }); ha.append(el('div', { class: 'row' }, off)); } else {
     const u = el('input', { required: true, value: s.url, placeholder: 'z. B. 192.168.1.10', spellcheck: false }); const k = el('input', { type: 'password', required: true, autocomplete: 'off' }); const go = el('button', { class: 'pri' }, 'Verbinden');
-    const f = el('form', { class: 'box' }, el('h2', {}, 'Mit Home Assistant verbinden'), el('p', { class: 'dim' }, 'Die Integration „Restaurant Signage“ steuert die Fernseher. Den Schlüssel erzeugst du dort in den Einstellungen unter „RemoteLink“.'), el('label', { class: 'f' }, el('span', {}, 'Adresse von Home Assistant'), u), el('label', { class: 'f' }, el('span', {}, 'Schlüssel'), k), el('div', { class: 'row' }, go));
-    f.addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy(go, 'Wird geprüft …', () => call('tv-configure', { url: u.value.trim(), key: k.value })); await tvTab(); })(); }); b.replaceChildren(head, f); const m = await monitorSelect(call); if (m) b.append(el('div', { class: 'box' }, el('h2', {}, 'Ohne Home Assistant'), el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), m), linkRow(call, () => ({ monitor: m.value })))); return;
+    const f = el('form', {}, el('p', { class: 'dim' }, 'Die Integration „Restaurant Signage“ steuert die Fernseher. Den Schlüssel erzeugst du dort in den Einstellungen unter „RemoteLink“.'), el('label', { class: 'f' }, el('span', {}, 'Adresse von Home Assistant'), u), el('label', { class: 'f' }, el('span', {}, 'Schlüssel'), k), el('div', { class: 'row' }, go));
+    f.addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy(go, 'Wird geprüft …', () => call('tv-configure', { url: u.value.trim(), key: k.value })); await tvTab(); })(); }); ha.append(f);
   }
-  const list = el('div', { class: 'list' }, el('div', { class: 'empty' }, 'Wird geladen …')); const src = el('div', { class: 'box' }); const sound = el('div', { class: 'grow' }); const save = (o) => call('tv-options', o);
-  const off = el('button', { class: 'flat' }, 'Home Assistant trennen'); off.onclick = guard(async () => { await call('tv-forget'); await tvTab(); }); const rel = el('button', {}, 'Neu laden');
-  b.replaceChildren(head, src, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Fernseher'), rel), list, el('p', { class: 'dim' }, 'Der Fernseher holt sich das Bild direkt von diesem PC. Es wird im eigenen Netz unverschlüsselt übertragen. Der Link gilt nur für diesen einen Fernseher.'), el('div', { class: 'row' }, off));
+  const ip = el('input', { required: true, placeholder: 'z. B. 192.168.1.20', spellcheck: false, 'aria-label': 'IP-Adresse des Fernsehers' }); const addb = el('button', {}, 'Hinzufügen'); const more = el('form', { class: 'row' }, el('div', { class: 'grow' }, ip), addb);
+  more.addEventListener('submit', (e) => { e.preventDefault(); guard(async () => { await busy(addb, 'Wird gesucht …', () => call('tv-add', ip.value)); ip.value = ''; await load(); })(); });
+  const mira = el('button', {}, 'Windows-Anzeige verbinden (Miracast)'); mira.onclick = guard(() => call('tv-miracast'));
+  const extra = el('details', { class: 'box' }, el('summary', {}, 'Fernseher fehlt in der Liste?'), el('p', { class: 'dim' }, 'Steht ein Gerät mit Google Cast in einem anderen Netzbereich, trage hier seine IP-Adresse ein.'), more, S.platform === 'win32' ? el('p', { class: 'dim' }, 'Viele Fernseher, auch Samsung mit „Smart View“, nehmen das Bild außerdem über die eingebaute Windows-Funktion an. Dafür braucht der PC WLAN.') : '', S.platform === 'win32' ? el('div', { class: 'row' }, mira) : '');
+  let load; const list = el('div', { class: 'list' }, el('div', { class: 'empty' }, 'Wird geladen …')); const src = el('div', { class: 'box' }); const sound = el('div', { class: 'grow' }); const save = (o) => call('tv-options', o);
+  const rel = el('button', {}, 'Neu laden');
+  b.replaceChildren(head, src, el('div', { class: 'row' }, el('h2', { class: 'grow' }, 'Fernseher'), rel), list, el('p', { class: 'dim' }, 'Fernseher aus Home Assistant holen sich das Bild direkt von diesem PC. Es wird im eigenen Netz unverschlüsselt übertragen. Der Link gilt nur für diesen einen Fernseher. Zu Google-Cast-Geräten schickt es diese App verschlüsselt, sie muss dafür weiterlaufen (auch im Infobereich).'), extra, ha);
   const mon = await monitorSelect(call);
   src.replaceChildren(mon ? el('label', { class: 'f' }, el('span', {}, 'Von diesem PC zeigen'), mon) : el('p', {}, 'Damit dieser PC gezeigt werden kann, muss die Freigabe unter „Dieser PC“ eingeschaltet und aktuell sein.'), mon ? linkRow(call, () => ({ monitor: mon.value })) : '', el('div', { class: 'row wrap' }, sound, ...tvOptions(s.options, save)),
     el('p', { class: 'dim' }, 'Diese Einstellungen gelten ab der nächsten Übertragung, auch von anderen PCs. Über Sonos kommt der Ton einige Sekunden später, für Videos passt er deshalb nicht zum Bild.'), el('p', { class: 'dim' }, 'Einen anderen PC zeigst du, indem du dich mit ihm verbindest und dort „Optionen“ → „Auf Fernseher zeigen“ wählst.'));
   let drawn = ''; const got = (r) => { const k = JSON.stringify(r.speakers); if (k !== drawn) { drawn = k; sound.replaceChildren(soundSelect(s.options, r.speakers, async (o) => { s.options = await save(o); })); } };
-  const fail = (e) => list.replaceChildren(el('div', { class: 'empty bad' }, e.message)); const load = () => tvList(call, list, () => ({ monitor: mon ? mon.value : '' }), got).catch(fail); rel.onclick = load; await load();
+  const fail = (e) => list.replaceChildren(el('div', { class: 'empty bad' }, e.message)); load = () => tvList(call, list, () => ({ monitor: mon ? mon.value : '' }), got).catch(fail); rel.onclick = load; await load();
 }
 // --- Updates ---
 function drawUpdate(u) {

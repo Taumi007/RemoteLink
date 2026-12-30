@@ -17,10 +17,10 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-go@v5
         with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
-      - run: npm ci && npm test && npm install --no-save playwright-core
+      - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core
       - run: go vet -unsafeptr=false . && go test .
         working-directory: server
-      - run: npm version 1.4.1 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
+      - run: npm version 1.5.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
       - name: Alte Serverfassung bauen, App still installieren
         run: |
           (cd ../server && go build -ldflags "-H windowsgui -X main.version=0.9.0 -X main.releaseURL=http://127.0.0.1:8099/" -o ../dist/alt.exe .)

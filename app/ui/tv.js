@@ -30,11 +30,12 @@ export async function tvList(call, box, startArgs, got) {
   let timer = 0;
   const load = async () => {
     clearTimeout(timer); const [r, st] = await Promise.all([call('tv-displays'), call('tv-status').catch(() => ({}))]); const l = r.displays; if (got) got(r);
-    if (!l.length) { box.replaceChildren(el('div', { class: 'empty' }, 'In Restaurant Signage ist noch kein Fernseher eingerichtet.')); return; }
-    box.replaceChildren(...l.map((d) => {
+    if (!l.length) { box.replaceChildren(el('div', { class: 'empty' }, 'Noch kein Fernseher gefunden. Geräte mit Google Cast erscheinen von selbst, wenn sie im gleichen Netz eingeschaltet sind.')); return; }
+    box.replaceChildren(...(r.error ? [el('div', { class: 'empty bad' }, `Home Assistant: ${r.error}`)] : []), ...l.map((d) => {
       const act = (text, cls, wait, fn) => { const b = el('button', { class: cls }, text); b.onclick = async () => { b.disabled = true; b.textContent = wait; try { const x = await fn(); if (x && x.note) toast(x.note, 8000); } catch (e) { toast(e.message, 8000); } await load().catch((e) => toast(e.message)); }; return b; };
       const live = d.cast && info(st[d.id]);
-      return el('div', { class: 'item' }, el('span', { class: `dot${d.online ? ' on' : ''}`, title: d.online ? 'erreichbar' : 'nicht erreichbar' }), el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, d.cast ? `Zeigt „${d.cast.title || 'PC'}“${since(d.cast.since)}` : [d.group, d.online ? '' : 'nicht erreichbar'].filter(Boolean).join(' · ') || 'Signage'), live ? el('div', { class: 'sub live', title: live }, live) : null),
+      return el('div', { class: 'item' }, el('span', { class: `dot${d.online ? ' on' : ''}`, title: d.online ? 'erreichbar' : 'nicht erreichbar' }), el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, d.cast ? `Zeigt „${d.cast.title || 'PC'}“${since(d.cast.since)}` : [d.group, d.online ? '' : 'nicht erreichbar'].filter(Boolean).join(' · ') || 'Signage'), live ? el('div', { class: 'sub live', title: live }, live) : null, d.note ? el('div', { class: 'sub bad' }, d.note) : null),
+        d.manual && !d.cast ? act('Entfernen', 'flat', 'Entfernt …', () => call('tv-remove', d.id)) : null,
         d.cast ? act('Beenden', '', 'Endet …', () => call('tv-stop', d.id)) : null, d.online ? act('Zeigen', 'pri', 'Startet …', () => call('tv-start', { displays: [d.id], ...startArgs() })) : null);
     }));
     // Solange etwas läuft, die Messwerte frisch halten

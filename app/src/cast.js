@@ -2,7 +2,8 @@
 // Bildschirm auf einen Fernseher schicken. Home Assistant (Restaurant Signage) gibt nur den Startbefehl
 // weiter; das Bild holt sich der Fernseher direkt vom PC.
 const { net: enet } = require('electron'); const nodeNet = require('net');
-const A = require('./link'); const net = require('./net'); const store = require('./store'); const features = require('./features');
+const A = require('./link'); const net = require('./net'); const store = require('./store'); const features = require('./features'); const devices = require('./devices');
+const { Viewer } = require('./viewer'); const { CastSession } = require('./gcast');
 
 const running = new Map(); // Fernseher-ID -> { target, ticket }
 const plain = (a) => String(a || '').replace(/^::ffff:/, '');
@@ -54,7 +55,16 @@ async function status() {
 }
 // Mehrere Fernseher können sich einen Lautsprecher teilen: erst mit dem letzten endet auch der Ton
 const keys = (x) => [x.ticket, ...(x.audio && ![...running.values()].some((y) => y !== x && y.audio === x.audio) ? [x.audio] : [])];
-async function displaysNow() { const r = await api('displays'); return { displays: r.displays || [], speakers: features.on('sonos') ? (r.speakers || []).filter((s) => s && s.id && nodeNet.isIPv4(s.ip)) : [] }; }
+const failed = new Map(); // Gerät -> warum die letzte Übertragung geendet hat
+const isDirect = (id) => /^(gc|ap):/.test(id);
+// Fernseher aus Home Assistant und solche, die der PC selbst anspricht. Fällt eines aus, bleibt das andere benutzbar.
+async function displaysNow() {
+  const [h, d] = await Promise.all([state().configured ? fromHA().catch((e) => ({ displays: [], speakers: [], error: e.message })) : { displays: [], speakers: [] }, devices.list().catch(() => [])]);
+  const own = d.filter((x) => KIND[x.kind]).map((x) => { const r = running.get(x.id); return { id: x.id, name: x.name, group: [KIND[x.kind], x.model].filter((t, i, l) => l.indexOf(t) === i).join(' · '), online: true, manual: !!x.manual, note: r ? '' : failed.get(x.id) || '', cast: r ? { title: r.title, since: r.since } : null }; });
+  if (h.error && !own.length) throw new Error(h.error); return { displays: [...h.displays, ...own], speakers: h.speakers, error: h.error || '' };
+}
+const KIND = { gc: 'Google Cast' };
+async function fromHA() { const r = await api('displays'); return { displays: r.displays || [], speakers: features.on('sonos') ? (r.speakers || []).filter((s) => s && s.id && nodeNet.isIPv4(s.ip)) : [] }; }
 const LOOP = /^(127\.|::1$)/;
 async function talk(target, msg) {
   const r = target ? await A.open(target, 'cast') : await A.openLocal(store.settings().serverPort);
@@ -71,12 +81,31 @@ async function begin(target, port, msg) {
   }
 }
 
+// Direkt vom PC aus: Diese App holt das Video wie ein Fernseher vom Server und reicht es an das Gerät weiter.
+async function startDirect(id, { monitor, title, target }) {
+  const dev = (await devices.list()).find((d) => d.id === id); if (!dev) throw new Error('Das Gerät ist nicht mehr da.'); if (monitor === '*') throw new Error('Bitte einen einzelnen Monitor wählen. „Alle Monitore“ geht hier nicht.');
+  const port = target ? target.port : store.settings().serverPort; const { speaker, ...o } = options(); const opts = { ...o, height: Math.min(o.height, 1080), fps: Math.min(o.fps, 30), kbit: Math.min(o.kbit, 10000) };
+  if (running.has(id)) await stop(id); failed.delete(id);
+  const t = await begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts }); const revoke = () => talk(target, { op: 'stop', tickets: t.tickets }).catch(() => {}); let viewer; let session;
+  try {
+    viewer = new Viewer(`http://${LOOP.test(t.address) ? '127.0.0.1' : t.address}:${port}/cast/${t.tickets[0]}`, opts.audio !== 0);
+    const c = await new Promise((res, rej) => { const k = setTimeout(() => rej(new Error('Der PC liefert kein Video. Ist er gesperrt oder RemoteLink dort nicht installiert?')), 25000); viewer.once('config', (x) => { clearTimeout(k); res(x); }); viewer.once('end', (x) => { clearTimeout(k); rej(new Error(x || 'Der PC hat die Übertragung beendet.')); }); });
+    session = new CastSession({ host: dev.host, port: dev.port, viewer, fps: opts.fps, kbit: opts.kbit, width: c.width, height: c.height }); await session.open();
+  } catch (e) { if (viewer) viewer.close(); await revoke(); throw e; }
+  const x = { target, ticket: t.tickets[0], session, title, since: Date.now() }; running.set(id, x);
+  session.on('end', (why) => { if (running.get(id) === x) running.delete(id); if (why) failed.set(id, why); revoke(); });
+  return { note: speaker && features.on('sonos') ? 'Der Ton läuft bei Google Cast am Fernseher, nicht über Sonos.' : '' };
+}
+function closeAll() { for (const x of running.values()) if (x.session) x.session.close(); }
+
 // target = null: dieser PC
 async function start({ displays, monitor, title, target = null }) {
   if (!Array.isArray(displays) || !displays.length) throw new Error('Bitte einen Fernseher auswählen.');
+  const direct = displays.filter(isDirect); displays = displays.filter((d) => !isDirect(d));
+  if (direct.length) { const r = await Promise.all(direct.map((d) => startDirect(d, { monitor, title, target }))); if (!displays.length) return { failed: 0, note: r[0].note }; }
   const port = target ? target.port : store.settings().serverPort;
   const { speaker, ...opts } = options(); let box = null; let note = '';
-  if (speaker && features.on('sonos')) { box = (await displaysNow()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
+  if (speaker && features.on('sonos')) { box = (await fromHA()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
   const t = await begin(target, port, { op: 'start', count: displays.length, monitor: monitor || '', opts, ...(box ? { speaker: box.ip } : {}) });
   const revoke = (l) => talk(target, { op: 'stop', tickets: l }).catch(() => {});
   try {
@@ -104,10 +133,11 @@ async function link({ monitor, target = null }) {
 }
 async function stopLinks() { const l = links.splice(0); await Promise.all(l.map((x) => talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {}))); return l.length; }
 async function stop(display) {
-  const x = running.get(display); running.delete(display);
+  const x = running.get(display); running.delete(display); failed.delete(display);
+  if (x && x.session) x.session.close(); if (isDirect(display)) { if (x) await talk(x.target, { op: 'stop', tickets: [x.ticket] }).catch(() => {}); return; }
   // Zuerst am PC sperren: Das wirkt auch, wenn Home Assistant nicht antwortet
   if (x) await talk(x.target, { op: 'stop', tickets: keys(x) }).catch(() => {});
   await api('stop', { displays: [display] });
 }
 const state = () => ({ url: store.settings().haUrl || '', options: options(), configured: !!(store.settings().haUrl && store.secret('haKey')) });
-module.exports = { state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };
+module.exports = { closeAll, busy: () => [...running.values()].some((x) => x.session), addDevice: devices.add, removeDevice: devices.remove, state, configure, forget, displays: displaysNow, monitors, start, stop, link, stopLinks, status, options };

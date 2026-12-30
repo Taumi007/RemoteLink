@@ -98,6 +98,8 @@ T('tv-state', () => cast.state()); H('tv-configure', (c) => cast.configure(c)); 
 T('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() => {}); return cast.start({ displays, monitor, title: require('os').hostname() }); }); T('tv-status', () => cast.status()); T('tv-options', (o) => cast.options(o)); T('tv-stop', (id) => cast.stop(id));
 T('open-home', () => { tray.hide(); showHome(); });
 H('tv-link', async ({ monitor }) => { await source.ensure().catch(() => {}); clipboard.writeText(await cast.link({ monitor })); }); H('tv-links-stop', () => cast.stopLinks());
+H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(id)); app.on('before-quit', () => cast.closeAll());
+H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
 S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask }; });
@@ -153,7 +155,7 @@ app.whenReady().then(() => {
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => {
     const m = updateMode(); if (m === 'notify') updater.check();
-    const idle = () => !sessions.size && !source.active() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
+    const idle = () => !sessions.size && !source.active() && !cast.busy() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
     if (m === 'auto') updater.background(idle, () => store.setSettings({ startHidden: !home || !home.isVisible() })).catch(logErr);
   };
   if (app.isPackaged) { setTimeout(auto, 5000); setInterval(auto, 12 * 3600 * 1000); }
