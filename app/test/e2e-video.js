@@ -13,6 +13,10 @@ const [,, port, cfg, server, out] = process.argv; process.env.SRVPORT = port; pr
   const quelle = () => app.evaluate(() => process.getBuiltinModule('module').createRequire(`${process.cwd()}/src/x.js`)('./castsource').ensure()); await quelle();
   const tvApp = await _electron.launch({ executablePath: path.join(__dirname, '../node_modules/electron/dist/electron'), args: ['--no-sandbox', path.join(__dirname, 'tv.js')], env: { ...process.env, DISPLAY: process.env.TVDISPLAY, TV_AUTOPLAY: process.env.TV_AUTOPLAY || 'no-user-gesture-required', TV_URL: `http://127.0.0.1:${port}/cast/${await start({ audio: 1, fps: 30, height: 1080, kbit: 8000 })}` } });
   const tv = await tvApp.firstWindow(); tv.on('console', (m) => console.log('[tv]', m.text())); tv.on('pageerror', (e) => console.log('[tv]', e.message));
+  if (process.env.RECORD) { // Strom für test/safari.js aufzeichnen: ms, Länge, Text?, Daten
+    const l = []; let t0 = 0; tv.on('websocket', (w) => w.on('framereceived', ({ payload }) => { t0 = t0 || Date.now(); const d = Buffer.from(payload); const h = Buffer.alloc(9); h.writeUInt32BE(Date.now() - t0); h.writeUInt32BE(d.length, 4); h[8] = typeof payload === 'string' ? 1 : 0; l.push(h, d); }));
+    await tv.reload(); await tv.waitForTimeout(16000); fs.writeFileSync(process.env.RECORD, Buffer.concat(l)); process.exit();
+  }
   const V = () => tv.evaluate(() => { const v = document.querySelector('video'); if (!v || !v.videoWidth) return null; const q = v.getVideoPlaybackQuality(); const b = v.buffered; return { w: v.videoWidth, h: v.videoHeight, t: v.currentTime, frames: q.totalVideoFrames, dropped: q.droppedVideoFrames, lag: b.length ? +(b.end(b.length - 1) - v.currentTime).toFixed(3) : -1, ranges: b.length, muted: v.muted, audio: v.webkitAudioDecodedByteCount, paused: v.paused, text: document.getElementById('t').textContent }; });
   await until(() => /Fernseher zeigt Video/.test(log), 'Rückmeldung', 20000); // vorher kein evaluate: das zählt als Antippen
   await until(async () => { const x = await V(); return x && x.t > 0 && !x.paused; }, 'Video läuft', 20000).catch((e) => { console.log(log); throw e; });

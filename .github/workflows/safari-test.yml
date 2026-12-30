@@ -1,0 +1,16 @@
+# Spielt einen aufgezeichneten Videostrom im echten Safari ab. Veröffentlicht nichts.
+name: Safari-Test
+on:
+  push:
+    branches: ['test/safari*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd app; node test/safari.js test/strom.bin Safari; screencapture -x /tmp/a.jpg || true
+          node test/safari.js test/strom.bin "Google Chrome"

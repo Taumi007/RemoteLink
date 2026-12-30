@@ -1,0 +1,17 @@
+// Spielt einen aufgezeichneten Strom in Echtzeit an einen echten Browser und liest dessen Messwerte.
+// node test/safari.js <Aufnahme> <Safari|Google Chrome> [Suchtext für die Adresse]
+const http = require('http'); const fs = require('fs'); const path = require('path'); const crypto = require('crypto'); const { execFileSync } = require('child_process');
+const rec = fs.readFileSync(process.argv[2]); const browser = process.argv[3]; const dir = path.join(__dirname, '../../server/cast'); const msgs = [];
+for (let o = 0; o < rec.length;) { const ms = rec.readUInt32BE(o); const n = rec.readUInt32BE(o + 4); msgs.push({ ms, text: rec[o + 8] === 1, d: rec.subarray(o + 9, o + 9 + n) }); o += 9 + n; }
+const frame = (d, text) => { const h = d.length < 126 ? Buffer.from([0, d.length]) : d.length < 65536 ? Buffer.from([0, 126, d.length >> 8, d.length & 255]) : Buffer.concat([Buffer.from([0, 127, 0, 0, 0, 0]), (() => { const b = Buffer.alloc(4); b.writeUInt32BE(d.length); return b; })()]); h[0] = text ? 0x81 : 0x82; return Buffer.concat([h, d]); };
+const probe = `<script>addEventListener('error',e=>fetch('/log?'+encodeURIComponent('Fehler '+e.message)));{const c=console.log;console.log=(...a)=>{fetch('/log?'+encodeURIComponent(a.join(' ')));c(...a)}}
+fetch('/log?'+encodeURIComponent(navigator.userAgent+' MediaSource='+!!window.MediaSource+' Managed='+!!window.ManagedMediaSource));
+setInterval(()=>{const v=document.querySelector('video');if(v){const b=v.buffered;fetch('/log?'+encodeURIComponent('t='+v.currentTime.toFixed(2)+' ready='+v.readyState+' paused='+v.paused+' muted='+v.muted+' rate='+v.playbackRate+' ranges='+[...Array(b.length).keys()].map(i=>b.start(i).toFixed(2)+'-'+b.end(i).toFixed(2)))+' sichtbar='+document.visibilityState)}},2000)</script>`;
+const srv = http.createServer((q, r) => { if (q.url.startsWith('/log?')) { console.log('  [seite]', decodeURIComponent(q.url.slice(5))); r.end(); return; } if (q.url === '/cast.js') { r.setHeader('content-type', 'text/javascript'); r.end(fs.readFileSync(path.join(dir, 'cast.js'))); return; } r.setHeader('content-type', 'text/html; charset=utf-8'); r.end(fs.readFileSync(path.join(dir, 'page.html'), 'utf8').replace('<script', `${probe}<script`)); });
+srv.on('upgrade', (q, s) => {
+  console.log('Verbindung', q.url); s.setNoDelay(true); s.on('error', () => {});
+  s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${crypto.createHash('sha1').update(`${q.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')}\r\n\r\n`);
+  const t0 = Date.now(); for (const m of msgs) setTimeout(() => s.write(frame(m.d, m.text)), Math.max(0, t0 + m.ms - Date.now()));
+  let b = Buffer.alloc(0); s.on('data', (d) => { b = Buffer.concat([b, d]); while (b.length > 5) { let n = b[1] & 127; let o = 2; if (n === 126) { n = b.readUInt16BE(2); o = 4; } if (b.length < o + 4 + n) return; const k = b.subarray(o, o + 4); const p = Buffer.from(b.subarray(o + 4, o + 4 + n)).map((x, i) => x ^ k[i % 4]); if ((b[0] & 15) === 1) console.log('  ', p.toString()); b = b.subarray(o + 4 + n); } });
+});
+srv.listen(0, '127.0.0.1', () => { console.log(`--- ${browser}, Aufnahme ${(msgs.at(-1).ms / 1000).toFixed(1)} s, ${msgs.length} Nachrichten`); execFileSync('open', ['-a', browser, `http://127.0.0.1:${srv.address().port}/cast/x`]); setTimeout(() => process.exit(), 20000); });
