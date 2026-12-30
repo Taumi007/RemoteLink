@@ -1,0 +1,43 @@
+'use strict';
+// "Dieser PC": den eigenen Server als Windows-Dienst einrichten, prüfen, entfernen.
+const { app } = require('electron'); const { execFile } = require('child_process');
+const fs = require('fs'); const os = require('os'); const path = require('path'); const crypto = require('crypto');
+const A = require('./link'); const net = require('./net'); const store = require('./store'); const { newer } = require('./updater');
+
+const exe = () => (app.isPackaged ? path.join(process.resourcesPath, 'server', 'remotelink-server.exe') : path.join(__dirname, '..', 'server', process.arch, 'remotelink-server.exe'));
+const sys = (n) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', n);
+const run = (f, a) => new Promise((res) => execFile(f, a, { windowsHide: true, encoding: 'utf8' }, (e, out) => res({ code: e ? e.code : 0, out: String(out) })));
+const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+async function status() {
+  const base = { supported: process.platform === 'win32', name: os.hostname(), addresses: net.addresses(), port: store.settings().serverPort };
+  if (!base.supported) return base;
+  const r = await run(sys('sc.exe'), ['query', 'RemoteLink']);
+  base.installed = r.code === 0; base.running = /\bRUNNING\b/.test(r.out);
+  if (base.running) {
+    const h = await A.peek('127.0.0.1', base.port).catch(() => null);
+    base.answering = !!h; base.version = h && h.version; base.outdated = !!h && newer(app.getVersion(), h.version);
+  }
+  return base;
+}
+
+async function elevated(args) {
+  const result = path.join(os.tmpdir(), `remotelink-${crypto.randomUUID()}.txt`);
+  const list = [...args, result].map((a) => psq(`"${a}"`)).join(',');
+  const ps = `try{$p=Start-Process -FilePath ${psq(exe())} -ArgumentList ${list} -Verb RunAs -Wait -PassThru; exit $p.ExitCode}catch{exit 1223}`;
+  const r = await run(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', ps]);
+  let msg = ''; try { msg = fs.readFileSync(result, 'utf8'); fs.unlinkSync(result); } catch { /* kein Ergebnis */ }
+  if (r.code === 1223) throw new Error('Die Windows-Rückfrage wurde abgelehnt. Es wurde nichts geändert.');
+  if (r.code !== 0 || msg !== 'ok') throw new Error(msg || `Einrichtung fehlgeschlagen (Code ${r.code}).`);
+}
+
+async function install({ password, port, viewOnly }) {
+  if (typeof password !== 'string' || password.length < 8) throw new Error('Das Passwort muss mindestens 8 Zeichen haben.');
+  const p = Number(port) || A.DEFAULT_PORT; if (p < 1024 || p > 65535) throw new Error('Der Port muss zwischen 1024 und 65535 liegen.');
+  const salt = crypto.randomBytes(16); const key = await A.deriveKey(password, salt);
+  const f = path.join(os.tmpdir(), `remotelink-${crypto.randomUUID()}.json`);
+  fs.writeFileSync(f, JSON.stringify({ salt: salt.toString('base64'), key: key.toString('base64'), port: p, viewOnly: !!viewOnly }), { mode: 0o600 });
+  try { await elevated(['install', f]); } finally { fs.rmSync(f, { force: true }); }
+  store.setSettings({ serverPort: p });
+}
+module.exports = { status, install, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };

@@ -1,0 +1,106 @@
+'use strict';
+const { clipboard, dialog } = require('electron'); const { randomUUID } = require('crypto');
+const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store');
+
+const norm = (t) => t.replace(/\r\n/g, '\n');
+
+// Eine Sitzung = ein Zielgerät; mehrere Fenster (Monitore) teilen sie sich.
+class Session {
+  constructor(conn, password, onEnd) {
+    this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
+    this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
+  }
+  get own() { return this.conn.type === 'windows'; }
+  target() { return { host: this.conn.host, port: net.portOf(this.conn), password: this.password }; }
+  emit(ev, d) { for (const w of this.windows) if (!w.isDestroyed()) w.webContents.send('session', ev, d); }
+
+  attach(win) {
+    this.windows.add(win);
+    win.on('focus', () => { this.focused = win; this.pushClip(); });
+    win.on('blur', () => { if (this.focused === win) this.focused = null; });
+    win.on('closed', () => { this.windows.delete(win); for (const [id, c] of this.chans) if (c.win === win) this.closeChan(id); if (this.focused === win) this.focused = null; if (!this.windows.size) this.close(); });
+    // Solange ein Fenster aktiv ist, lokale Änderungen der Zwischenablage mitnehmen
+    if (!this.poll) this.poll = setInterval(() => { if (this.focused) this.pushClip(); }, 500);
+  }
+
+  // --- Nebenkanal (Steuerung bzw. SSH) ---
+  async side() {
+    if (this.closing) return;
+    if (this.own) {
+      if (this.ctl && !this.ctl.sock.destroyed) return;
+      const c = await A.Control.connect(this.target()); this.ctl = c; this.lastClip = null;
+      store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now() });
+      this.info = c.info; this.setMonitors(c.monitors);
+      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
+      this.pushClip();
+    } else if (this.conn.ssh) {
+      if (this.ssh && !this.ssh.closed) return;
+      this.ssh = await this.newFs();
+      if (this.conn.type === 'mac') {
+        this.ssh.watchClipboard((t) => this.remoteClip(t));
+        this.lastClip = null; this.pushClip();
+        this.ssh.macMonitors().then((m) => { if (m.length > 1) this.setMonitors(m); }, () => {});
+      }
+    }
+  }
+  setMonitors(m) { this.monitors = m; this.emit('monitors', m); }
+  newFs() {
+    if (this.own) return A.Files.connect(this.target());
+    if (!this.conn.ssh) return Promise.reject(new Error('Für Dateien bei dieser Verbindung „SSH“ einschalten (Verbindung bearbeiten).'));
+    return Ssh.connect(sshTarget(this.conn, this.password));
+  }
+  async files() { if (!this.fs || this.fs.closed) { if (!this.fsP) this.fsP = this.newFs().finally(() => { this.fsP = null; }); this.fs = await this.fsP; } return this.fs; }
+
+  // --- Bildschirmkanäle ---
+  async openChan(win, id, monitor) {
+    const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); };
+    const c = { win }; this.chans.set(id, c);
+    try {
+      let s;
+      if (this.own) { const r = await A.open(this.target(), 'screen', { monitor: monitor || '' }); s = r.f.release(); } else s = await net.tcp(this.conn.host, net.portOf(this.conn), 10000);
+      if (this.chans.get(id) !== c || dead()) { s.destroy(); return; }
+      c.sock = s; send('open');
+      s.on('data', (d) => { if (!dead()) send('data', d); }); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); });
+      s.resume();
+      this.side().catch((e) => { if (!this.own) this.emit('notice', `Dateien/Zwischenablage: ${e.message}`); });
+    } catch (e) { this.chans.delete(id); send('fail', { code: e.code, message: net.explain(e, this.conn) }); }
+  }
+  closeChan(id) { const c = this.chans.get(id); if (!c) return; this.chans.delete(id); if (c.sock) c.sock.destroy(); }
+
+  // --- Zwischenablage ---
+  async pushClip() {
+    if (this.conn.clipboard === false) return;
+    let t; try { t = await clipboard.readText(); } catch { return; }
+    if (this.closing || !this.focused) return;
+    if (!t || t.length > 2e6 || norm(t) === this.lastClip) return;
+    if (this.own && (!this.ctl || this.ctl.sock.destroyed)) return;
+    this.lastClip = norm(t);
+    if (this.own) { this.ctl.send({ op: 'clipboard', text: t }); } else if (this.conn.type === 'mac' && this.ssh && !this.ssh.closed) this.ssh.setClipboard(t).catch(() => {}); else if (this.focused) this.focused.webContents.send('session', 'clip-to-vnc', t);
+  }
+  async remoteClip(t) {
+    if (this.conn.clipboard === false || !t || norm(t) === this.lastClip) return;
+    this.lastClip = norm(t);
+    try { await clipboard.writeText(process.platform === 'win32' ? norm(t).replace(/\n/g, '\r\n') : norm(t)); } catch { return; }
+    this.emit('clip-received');
+  }
+
+  async askConflict(name) {
+    const w = this.focused || [...this.windows][0]; if (!w) return { do: 'skip' };
+    const r = await dialog.showMessageBox(w, { type: 'question', title: 'Datei existiert bereits', message: `„${name}“ gibt es am Ziel schon.`, buttons: ['Beide behalten', 'Ersetzen', 'Überspringen'], defaultId: 0, cancelId: 2, checkboxLabel: 'Für alle weiteren Dateien', noLink: true });
+    return { do: ['both', 'replace', 'skip'][r.response], all: r.checkboxChecked };
+  }
+  close() {
+    if (this.closing) return; this.closing = true; clearInterval(this.poll);
+    for (const j of this.transfers.jobs) this.transfers.cancel(j.id);
+    for (const id of [...this.chans.keys()]) this.closeChan(id);
+    for (const x of [this.ctl, this.ssh, this.fs]) if (x) x.close();
+    this.onEnd(this);
+  }
+}
+
+function sshTarget(conn, password) {
+  return { host: conn.host, port: Number(conn.sshPort) || 22, user: conn.sshUser || conn.user, password,
+    hostKey: { get: (h) => store.hostKey(h), set: (h, k) => store.setHostKey(h, k),
+      confirm: async (host) => (await dialog.showMessageBox({ type: 'warning', title: 'Schlüssel geändert', message: `Der SSH-Schlüssel von ${host} ist anders als beim letzten Mal.`, detail: 'Das ist normal, wenn das Gerät neu installiert wurde oder die Adresse jetzt zu einem anderen Gerät gehört. Sonst lieber abbrechen.', buttons: ['Abbrechen', 'Neuem Schlüssel vertrauen'], defaultId: 0, cancelId: 0, noLink: true })).response === 1 } };
+}
+module.exports = { Session, sshTarget };

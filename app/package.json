@@ -1,0 +1,119 @@
+{
+  "name": "remotelink",
+  "version": "1.1.0",
+  "description": "Fernsteuerung für Windows-PCs und Macs im lokalen Netz",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/keymap.mjs && node test/unit.js",
+    "server": "node build/server.js",
+    "dist:win": "npm run server && electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "keywords": [],
+  "author": "Taumi",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@novnc/novnc": "^1.7.0",
+    "electron-updater": "^6.8.11",
+    "multicast-dns": "^7.2.5",
+    "ssh2": "^1.17.0"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "RemoteLink",
+  "private": true,
+  "build": {
+    "appId": "app.remotelink.desktop",
+    "productName": "RemoteLink",
+    "copyright": "© Taumi",
+    "directories": {
+      "output": "../dist"
+    },
+    "files": [
+      "src/**",
+      "ui/**",
+      "build/icon.png",
+      "package.json",
+      "node_modules/**",
+      "!**/*.map",
+      "!node_modules/**/{test,tests,docs,example,examples}/**"
+    ],
+    "npmRebuild": false,
+    "electronLanguages": [
+      "de",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "server/${arch}",
+          "to": "server"
+        }
+      ],
+      "artifactName": "RemoteLink-Windows-portabel-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "language": "1031",
+      "installerLanguages": [
+        "de_DE"
+      ],
+      "artifactName": "RemoteLink-Setup-${version}-${arch}.${ext}",
+      "createDesktopShortcut": true,
+      "shortcutName": "RemoteLink",
+      "buildUniversalInstaller": false
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "Taumi007",
+      "repo": "RemoteLink"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.utilities",
+      "artifactName": "RemoteLink-Mac-${version}-${arch}.${ext}",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Zum Finden und Fernsteuern deiner Geräte im lokalen Netz.",
+        "NSBonjourServices": [
+          "_rfb._tcp"
+        ]
+      }
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Taumi007/RemoteLink.git"
+  }
+}

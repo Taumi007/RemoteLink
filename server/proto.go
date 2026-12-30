@@ -1,0 +1,499 @@
+package main
+
+// Verbindungsprotokoll: TLS + gegenseitiger Passwort-Nachweis, danach je nach
+// Kanaltyp Bildschirm (RFB), Steuerung (Zwischenablage usw.) oder Dateien.
+
+import (
+	"bufio"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"math/big"
+	"net"
+	"os"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/scrypt"
+)
+
+const (
+	defaultPort  = 5980
+	discoverPing = "REMOTELINK?"
+	maxFrame     = 8 << 20
+)
+
+// wird beim Bauen gesetzt: -ldflags "-X main.version=1.2.3"
+var version = "0.0.0"
+
+type Config struct {
+	Salt     []byte `json:"salt"`
+	Key      []byte `json:"key"`
+	Port     int    `json:"port"`
+	ViewOnly bool   `json:"viewOnly"`
+}
+
+func deriveKey(pw string, salt []byte) []byte {
+	k, err := scrypt.Key([]byte(pw), salt, 16384, 8, 1, 32)
+	if err != nil {
+		panic(err)
+	}
+	return k
+}
+
+func loadConfig(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{}
+	if err := json.Unmarshal(b, c); err != nil {
+		return nil, err
+	}
+	if len(c.Key) != 32 || len(c.Salt) < 8 {
+		return nil, errors.New("Konfiguration unvollständig (kein Passwort gesetzt)")
+	}
+	if c.Port == 0 {
+		c.Port = defaultPort
+	}
+	if c.Port < 1 || c.Port > 65535 {
+		return nil, errors.New("ungültiger Port")
+	}
+	return c, nil
+}
+
+type Monitor struct {
+	ID      string `json:"id"`
+	X       int    `json:"x"`
+	Y       int    `json:"y"`
+	W       int    `json:"w"`
+	H       int    `json:"h"`
+	Primary bool   `json:"primary"`
+}
+
+func makeCert() (tls.Certificate, []byte, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	serial, _ := rand.Int(rand.Reader, big.NewInt(1<<62))
+	t := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "RemoteLink"},
+		NotBefore:    time.Now().Add(-48 * time.Hour),
+		NotAfter:     time.Now().Add(20 * 365 * 24 * time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, t, t, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, nil, err
+	}
+	fp := sha256.Sum256(der)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, fp[:], nil
+}
+
+// ---- Rahmen: 4 Byte Länge + Daten ----
+
+type frameConn struct {
+	net.Conn
+	r  *bufio.Reader
+	mu sync.Mutex
+}
+
+func (c *frameConn) readFrame(max int) ([]byte, error) {
+	var h [4]byte
+	if _, err := io.ReadFull(c.r, h[:]); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint32(h[:])
+	if uint64(n) > uint64(max) {
+		return nil, fmt.Errorf("Rahmen zu groß: %d", n)
+	}
+	b := make([]byte, n)
+	_, err := io.ReadFull(c.r, b)
+	return b, err
+}
+
+func (c *frameConn) writeFrame(b []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Eine Gegenstelle, die nichts mehr abnimmt, darf uns nicht ewig blockieren.
+	c.SetWriteDeadline(time.Now().Add(60 * time.Second))
+	var h [4]byte
+	binary.BigEndian.PutUint32(h[:], uint32(len(b)))
+	if _, err := c.Conn.Write(append(h[:], b...)); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *frameConn) readJSON(v any, max int) error {
+	b, err := c.readFrame(max)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
+}
+
+func (c *frameConn) writeJSON(v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return c.writeFrame(b)
+}
+
+// ---- Schutz vor Passwort-Raten ----
+
+type guard struct {
+	mu sync.Mutex
+	m  map[string]*guardEntry
+}
+type guardEntry struct {
+	fails int
+	until time.Time
+}
+
+func (g *guard) blocked(ip string) time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if e := g.m[ip]; e != nil {
+		return time.Until(e.until)
+	}
+	return 0
+}
+func (g *guard) result(ip string, ok bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if ok {
+		delete(g.m, ip)
+		return
+	}
+	if len(g.m) > 10000 {
+		g.m = map[string]*guardEntry{}
+	}
+	e := g.m[ip]
+	if e == nil {
+		e = &guardEntry{}
+		g.m[ip] = e
+	}
+	e.fails++
+	if e.fails >= 5 {
+		e.until = time.Now().Add(30 * time.Second)
+	}
+}
+
+// Nur Adressen aus LAN/VPN zulassen, nie aus dem offenen Internet.
+var cgnat = net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10, 32)}
+
+func localAddr(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip4 := ip.To4(); ip4 != nil && cgnat.Contains(ip4) {
+		return true
+	}
+	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast()
+}
+
+type Server struct {
+	cfg   *Config
+	fp    []byte
+	guard guard
+	preAu chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
+}
+
+func serve(cfg *Config) error {
+	cert, fp, err := makeCert()
+	if err != nil {
+		return err
+	}
+	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, preAu: make(chan struct{}, 64)}
+	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
+	if err != nil {
+		return err
+	}
+	log.Printf("RemoteLink Server %s bereit auf Port %d", version, cfg.Port)
+	go discovery(cfg.Port)
+	tc := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			log.Printf("accept: %v", err)
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		go s.handle(c, tc)
+	}
+}
+
+func hostOf(a net.Addr) (string, net.IP) {
+	h, _, _ := net.SplitHostPort(a.String())
+	if i := strings.IndexByte(h, '%'); i >= 0 {
+		h = h[:i]
+	}
+	ip := net.ParseIP(h)
+	return h, ip
+}
+
+func mac(key []byte, who, typ string, nonce, cnonce, fp []byte) []byte {
+	h := hmac.New(sha256.New, key)
+	fmt.Fprintf(h, "%s|%s|", who, typ)
+	h.Write(nonce)
+	h.Write(cnonce)
+	h.Write(fp)
+	return h.Sum(nil)
+}
+
+type clientHello struct {
+	Type    string `json:"type"`
+	Cnonce  []byte `json:"cnonce"`
+	Proof   []byte `json:"proof"`
+	Monitor string `json:"monitor"`
+}
+
+func (s *Server) handle(raw net.Conn, tc *tls.Config) {
+	defer raw.Close()
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("Fehler in Verbindung: %v\n%s", r, debug.Stack())
+		}
+	}()
+	host, ip := hostOf(raw.RemoteAddr())
+	if !localAddr(ip) {
+		log.Printf("abgelehnt (nicht LAN/VPN): %s", host)
+		return
+	}
+	select {
+	case s.preAu <- struct{}{}:
+	default:
+		return
+	}
+	release := sync.OnceFunc(func() { <-s.preAu })
+	defer release()
+	if t, ok := raw.(*net.TCPConn); ok {
+		t.SetNoDelay(true)
+		t.SetKeepAlivePeriod(20 * time.Second)
+	}
+	raw.SetDeadline(time.Now().Add(15 * time.Second))
+	tl := tls.Server(raw, tc)
+	c := &frameConn{Conn: tl, r: bufio.NewReaderSize(tl, 64<<10)}
+	nonce := make([]byte, 32)
+	rand.Read(nonce)
+	hn, _ := os.Hostname()
+	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce}); err != nil {
+		return
+	}
+	var h clientHello
+	if err := c.readJSON(&h, 64<<10); err != nil {
+		return
+	}
+	if d := s.guard.blocked(host); d > 0 {
+		c.writeJSON(map[string]any{"ok": false, "error": "blocked", "wait": int(d.Seconds()) + 1})
+		return
+	}
+	if len(h.Cnonce) != 32 || !hmac.Equal(h.Proof, mac(s.cfg.Key, "client", h.Type, nonce, h.Cnonce, s.fp)) {
+		s.guard.result(host, false)
+		log.Printf("falsches Passwort von %s", host)
+		time.Sleep(300 * time.Millisecond)
+		c.writeJSON(map[string]any{"ok": false, "error": "auth"})
+		return
+	}
+	s.guard.result(host, true)
+	release()
+	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(s.cfg.Key, "server", h.Type, nonce, h.Cnonce, s.fp),
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": s.cfg.ViewOnly, "service": isService()}); err != nil {
+		return
+	}
+	raw.SetDeadline(time.Time{})
+	log.Printf("verbunden: %s (%s)", host, h.Type)
+	var err error
+	switch h.Type {
+	case "screen":
+		err = serveScreen(c, h.Monitor, s.cfg.ViewOnly)
+	case "control":
+		err = serveControl(c, s.cfg.ViewOnly)
+	case "files":
+		if s.cfg.ViewOnly {
+			c.writeJSON(map[string]any{"ok": false, "error": "Dieser PC erlaubt nur Zuschauen."})
+			return
+		}
+		err = serveFiles(c)
+	case "test":
+	default:
+		err = errors.New("unbekannter Kanal")
+	}
+	log.Printf("getrennt: %s (%s) %v", host, h.Type, err)
+}
+
+// ---- Steuerkanal ----
+
+func serveControl(c *frameConn, viewOnly bool) error {
+	stop := make(chan struct{})
+	defer close(stop)
+	if !viewOnly {
+		cancel := clip.subscribe(func(t string) { c.writeJSON(map[string]any{"ev": "clipboard", "text": t}) })
+		defer cancel()
+	}
+	go func() {
+		last := ""
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		n := 0
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+			}
+			b, _ := json.Marshal(listMonitors())
+			if string(b) != last {
+				last = string(b)
+				if c.writeJSON(map[string]any{"ev": "monitors", "monitors": json.RawMessage(b)}) != nil {
+					c.Close()
+					return
+				}
+			}
+			if n++; n%10 == 0 {
+				if c.writeJSON(map[string]any{"ev": "ping"}) != nil {
+					c.Close()
+					return
+				}
+			}
+		}
+	}()
+	for {
+		var m struct {
+			Op   string `json:"op"`
+			Text string `json:"text"`
+		}
+		if err := c.readJSON(&m, maxFrame); err != nil {
+			return err
+		}
+		if viewOnly {
+			continue
+		}
+		switch m.Op {
+		case "clipboard":
+			clip.set(m.Text)
+		case "sas":
+			if err := sendSAS(); err != nil {
+				c.writeJSON(map[string]any{"ev": "error", "text": err.Error()})
+			}
+		case "lock":
+			lockWorkstation()
+		}
+	}
+}
+
+// ---- Zwischenablage-Verteiler ----
+
+type clipHub struct {
+	mu   sync.Mutex
+	subs map[int]func(string)
+	next int
+	last string
+	once sync.Once
+	in   chan string
+}
+
+var clip = &clipHub{subs: map[int]func(string){}, in: make(chan string, 8)}
+
+func normNL(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+
+func (h *clipHub) subscribe(f func(string)) func() {
+	h.once.Do(func() { go clipboardLoop(h.in, h.changed) })
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	id := h.next
+	h.next++
+	h.subs[id] = f
+	return func() { h.mu.Lock(); delete(h.subs, id); h.mu.Unlock() }
+}
+func (h *clipHub) set(t string) {
+	h.mu.Lock()
+	h.last = normNL(t)
+	h.mu.Unlock()
+	select {
+	case h.in <- t:
+	default:
+	}
+}
+func (h *clipHub) changed(t string) {
+	h.mu.Lock()
+	if normNL(t) == h.last || len(t) > maxFrame/2 {
+		h.mu.Unlock()
+		return
+	}
+	h.last = normNL(t)
+	var fs []func(string)
+	for _, f := range h.subs {
+		fs = append(fs, f)
+	}
+	h.mu.Unlock()
+	for _, f := range fs {
+		go f(t)
+	}
+}
+
+// ---- Auffinden im Netzwerk ----
+
+func macList() []string {
+	var out []string
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || len(i.HardwareAddr) != 6 {
+			continue
+		}
+		as, _ := i.Addrs()
+		for _, a := range as {
+			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && localAddr(n.IP) {
+				out = append(out, i.HardwareAddr.String())
+				break
+			}
+		}
+	}
+	return out
+}
+
+func discovery(port int) {
+	for {
+		pc, err := net.ListenPacket("udp4", fmt.Sprintf(":%d", port))
+		if err != nil {
+			log.Printf("Netzwerksuche: %v", err)
+			time.Sleep(30 * time.Second)
+			continue
+		}
+		buf := make([]byte, 512)
+		for {
+			n, a, err := pc.ReadFrom(buf)
+			if err != nil {
+				time.Sleep(100 * time.Millisecond)
+				if errors.Is(err, net.ErrClosed) {
+					break
+				}
+				continue
+			}
+			_, ip := hostOf(a)
+			if string(buf[:n]) != discoverPing || !localAddr(ip) {
+				continue
+			}
+			hn, _ := os.Hostname()
+			b, _ := json.Marshal(map[string]any{"app": "remotelink", "name": hn, "port": port, "version": version})
+			pc.WriteTo(b, a)
+		}
+		pc.Close()
+	}
+}

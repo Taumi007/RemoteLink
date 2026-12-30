@@ -1,0 +1,47 @@
+'use strict';
+const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
+const { app, safeStorage } = require('electron');
+
+const file = () => path.join(app.getPath('userData'), 'remotelink.json');
+let data = null;
+const DEFAULTS = { settings: { theme: 'dark', serverPort: 5980, autoUpdate: true }, connections: [], hostKeys: {} };
+
+function load() {
+  if (data) return data;
+  for (const f of [file(), file() + '.bak']) {
+    try { const d = JSON.parse(fs.readFileSync(f, 'utf8')); data = { ...DEFAULTS, ...d, settings: { ...DEFAULTS.settings, ...d.settings } }; return data; } catch { /* nächste Quelle */ }
+  }
+  data = structuredClone(DEFAULTS); return data;
+}
+function save() {
+  const f = file(); fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f + '.neu', JSON.stringify(data, null, 2), { mode: 0o600 });
+  try { fs.copyFileSync(f, f + '.bak'); } catch { /* erste Speicherung */ }
+  fs.renameSync(f + '.neu', f);
+}
+const canEncrypt = () => { try { return safeStorage.isEncryptionAvailable(); } catch { return false; } };
+const enc = (s) => (s && canEncrypt() ? safeStorage.encryptString(s).toString('base64') : '');
+const dec = (s) => { try { return s ? safeStorage.decryptString(Buffer.from(s, 'base64')) : ''; } catch { return ''; } };
+
+// Passwörter verlassen den Hauptprozess nie in Richtung Oberfläche.
+const view = (c) => { const { pw, ...r } = c; return { ...r, hasPassword: !!pw }; };
+module.exports = {
+  canEncrypt,
+  settings: () => load().settings,
+  setSettings(p) { Object.assign(load().settings, p); save(); },
+  list: () => load().connections.map(view),
+  get: (id) => load().connections.find((c) => c.id === id),
+  password: (id) => { const c = load().connections.find((x) => x.id === id); return c ? dec(c.pw) : ''; },
+  put(c) {
+    const d = load(); const { password, hasPassword, ...rest } = c;
+    const old = d.connections.find((x) => x.id === c.id);
+    const n = { ...old, ...rest, id: c.id || crypto.randomUUID() };
+    if (password !== undefined) n.pw = enc(password);
+    if (old) Object.assign(old, n); else d.connections.push(n);
+    save(); return view(n);
+  },
+  patch(id, p) { const c = load().connections.find((x) => x.id === id); if (c) { Object.assign(c, p); save(); } },
+  remove(id) { const d = load(); d.connections = d.connections.filter((c) => c.id !== id); save(); },
+  hostKey: (h) => load().hostKeys[h],
+  setHostKey(h, k) { load().hostKeys[h] = k; save(); },
+};

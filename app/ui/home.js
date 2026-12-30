@@ -1,0 +1,83 @@
+import { $, el, toast } from './dom.js';
+const { call, on } = window.api; let S; let editing = null;
+const KIND = { windows: 'Windows-PC', mac: 'Mac', vnc: 'VNC-Server' };
+const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
+const busy = async (b, text, fn) => { const o = b.textContent; b.disabled = true; b.textContent = text; try { return await fn(); } finally { b.disabled = false; b.textContent = o; } };
+
+async function refresh() {
+  S = await call('list'); $('#ver').textContent = `Version ${S.version}`; $('#theme').value = S.settings.theme; $('#auto').checked = S.settings.autoUpdate;
+  const l = [...S.connections].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
+  $('#list').replaceChildren(...(l.length ? l.map(card) : [el('div', { class: 'empty' }, 'Noch keine Verbindung gespeichert. Unten ein gefundenes Gerät auswählen oder „Neue Verbindung“ anklicken.')]));
+}
+function card(c) {
+  const dot = el('span', { class: 'dot', title: 'wird geprüft' });
+  const wake = c.macs?.length ? el('button', { class: 'flat', hidden: true, title: 'PC aus dem Standby holen (Wake-on-LAN)', onclick: guard(async () => { await call('wake', c.id); toast('Wecksignal gesendet. Der PC braucht dafür aktiviertes Wake-on-LAN.'); setTimeout(refresh, 15000); }) }, 'Aufwecken') : null;
+  call('reachable', c.id).then((r) => { dot.classList.toggle('on', r); dot.title = r ? 'erreichbar' : 'nicht erreichbar'; dot.setAttribute('aria-label', dot.title); if (wake) wake.hidden = r; });
+  return el('div', { class: 'item', ondblclick: () => open(c) }, dot, el('div', { class: 'grow' }, el('div', { class: 'name' }, c.name || c.host), el('div', { class: 'sub' }, `${KIND[c.type]} · ${c.host}${S.active.includes(c.id) ? ' · verbunden' : ''}`)), wake,
+    el('button', { class: 'flat', onclick: () => edit(c) }, 'Bearbeiten'), el('button', { class: 'flat danger', onclick: guard(async () => { await call('remove', c.id); refresh(); }) }, 'Löschen'), el('button', { class: 'pri', onclick: () => open(c) }, 'Verbinden'));
+}
+const open = guard(async (c) => {
+  let r = await call('connect', c.id);
+  if (r.needPassword) {
+    $('#pwt').textContent = `Passwort für ${c.name || c.host}`; $('#pwi').value = ''; $('#pwsave').hidden = !S.canEncrypt; const d = $('#pwd'); d.returnValue = ''; d.showModal(); await new Promise((x) => d.addEventListener('close', x, { once: true })); if (d.returnValue !== 'ok') return;
+    const pw = $('#pwi').value; if (S.canEncrypt && $('#pwr').checked) await call('save', { ...c, password: pw }); r = await call('connect', c.id, pw);
+  }
+  refresh();
+});
+async function scan() {
+  const f = $('#found'); f.replaceChildren(el('div', { class: 'empty' }, 'Suche läuft …'));
+  const l = (await call('discover')).filter((d) => !S.connections.some((c) => c.host === d.host || c.host.toLowerCase() === d.name.toLowerCase()));
+  f.replaceChildren(...(l.length ? l.map((d) => el('div', { class: 'item' }, el('div', { class: 'grow' }, el('div', { class: 'name' }, d.name), el('div', { class: 'sub' }, `${KIND[d.type]} · ${d.host}`)), el('button', { onclick: () => edit({ ...d, id: undefined }) }, 'Hinzufügen'))) : [el('div', { class: 'empty' }, 'Keine weiteren Geräte gefunden. Über VPN funktioniert die Suche meist nicht: dann die IP-Adresse von Hand eintragen.')]));
+}
+
+// --- Bearbeiten ---
+const F = $('#form').elements;
+function typeUi() {
+  const t = F.type.value; F.port.placeholder = t === 'windows' ? '5980' : '5900'; $('#fu').hidden = t === 'windows'; $('#ul').textContent = t === 'mac' ? 'Benutzername am Mac (Kurzname)' : 'Benutzername (falls verlangt)'; F.user.required = t === 'mac';
+  $('#fs').hidden = t === 'windows'; $('#fsu').hidden = t !== 'vnc' || !F.ssh.checked; $('#sshh').textContent = t === 'mac' ? 'Dafür am Mac „Entfernte Anmeldung“ einschalten.' : 'Am Ziel muss ein SSH-Server laufen; Passwort wie oben.';
+}
+function edit(c) {
+  editing = c; $('#dt').textContent = c.id ? 'Verbindung bearbeiten' : 'Neue Verbindung'; $('#form').reset(); F.type.value = c.type || 'windows';
+  for (const k of ['name', 'host', 'port', 'user', 'sshUser']) F[k].value = c[k] || ''; F.ssh.checked = c.id ? !!c.ssh : (c.type || '') !== 'vnc'; F.password.placeholder = c.hasPassword ? '(gespeichert – nur zum Ändern ausfüllen)' : S.canEncrypt ? '' : 'wird hier nicht gespeichert';
+  $('#diag').hidden = true; typeUi(); $('#dlg').showModal(); (c.host ? F.password : F.host).focus();
+}
+const collect = () => { const t = F.type.value; const o = { id: editing.id, type: t, name: F.name.value.trim(), host: F.host.value.trim(), port: Number(F.port.value.trim()) || (F.port.value.trim() ? -1 : ''), user: t === 'windows' ? '' : F.user.value.trim(), ssh: t !== 'windows' && F.ssh.checked, sshUser: t === 'vnc' ? F.sshUser.value.trim() : '' }; if (F.password.value || !editing.hasPassword) o.password = F.password.value; return o; };
+$('#form').addEventListener('change', (e) => { if (e.target.name === 'type' && e.target.value === 'mac') F.ssh.checked = true; typeUi(); });
+$('#form').addEventListener('submit', async (e) => { e.preventDefault(); try { await call('save', collect()); $('#dlg').close(); await refresh(); scan(); } catch (x) { show([{ ok: false, label: x.message }]); } });
+$('#cancel').onclick = () => $('#dlg').close();
+const show = (st) => { $('#diag').hidden = false; $('#diag').replaceChildren(...st.map((s) => el('div', {}, el('span', { class: s.ok ? 'ok' : 'bad' }, s.ok ? '✓' : '✕'), el('span', { class: 'sel' }, s.label, s.hint ? el('div', { class: 'dim' }, s.hint) : null)))); $('#diag').scrollIntoView({ block: 'nearest' }); };
+$('#test').onclick = () => busy($('#test'), 'Wird getestet …', async () => { try { if (!F.host.value.trim()) throw new Error('Bitte zuerst einen Namen oder eine IP-Adresse eintragen.'); show(await call('diagnose', collect())); } catch (x) { show([{ ok: false, label: x.message }]); } });
+
+// --- Dieser PC ---
+async function shareTab() {
+  const b = $('#share'); const s = await call('share-status'); const kids = [el('h1', {}, 'Dieser PC')];
+  if (!s.supported) { b.replaceChildren(...kids, el('div', { class: 'box' }, el('h2', {}, S.platform === 'darwin' ? 'Diesen Mac freigeben' : 'Hier nicht verfügbar'), el('p', {}, S.platform === 'darwin' ? 'Dafür die eingebaute Bildschirmfreigabe verwenden: Systemeinstellungen → Allgemein → Teilen → „Bildschirmfreigabe“ und „Entfernte Anmeldung“ einschalten.' : 'Die Freigabe gibt es nur für Windows.'), s.addresses.length ? el('p', { class: 'sel' }, `Adresse: ${s.addresses.map((a) => a.address).join(', ')}`) : null)); return; }
+  const state = s.running && s.answering ? ['ok', 'Freigabe ist eingeschaltet'] : s.installed ? ['bad', s.running ? 'Der Dienst läuft, antwortet aber noch nicht' : 'Freigabe ist eingerichtet, läuft aber nicht'] : ['dim', 'Freigabe ist ausgeschaltet'];
+  kids.push(el('div', { class: 'box' }, el('div', { class: 'row' }, el('span', { class: `dot${s.answering ? ' on' : ''}` }), el('h2', { class: state[0] }, state[1])),
+    el('p', {}, 'So erreicht man diesen PC:'), ...[{ address: s.name, name: 'Name im Heimnetz' }, ...s.addresses].map((a) => el('div', { class: 'row' }, el('b', { class: 'sel' }, a.address), el('span', { class: 'dim grow' }, a.name), el('button', { class: 'flat', onclick: () => { call('copy', a.address); toast('Kopiert.', 1500); } }, 'Kopieren')))));
+  const pw = el('input', { type: 'password', autocomplete: 'new-password', minLength: 8, required: true }); const pw2 = el('input', { type: 'password', autocomplete: 'new-password', required: true }); const port = el('input', { value: s.port, inputMode: 'numeric' }); const vo = el('input', { type: 'checkbox' }); const go = el('button', { class: 'pri' }, s.installed ? 'Neues Passwort übernehmen' : 'Freigabe einschalten');
+  const act = (btn, t, fn, done) => guard(async () => { await busy(btn, t, fn); toast(done); setTimeout(() => shareTab().catch(() => {}), 1500); await shareTab(); });
+  const f = el('form', { class: 'box' }, el('h2', {}, s.installed ? 'Passwort ändern' : 'Einschalten'), el('p', { class: 'dim' }, 'Mit diesem Passwort kann man den PC im lokalen Netz oder über VPN voll bedienen, auch am Sperrbildschirm. Mindestens 8 Zeichen, am besten ein ganzer Satz.'), el('label', { class: 'f' }, el('span', {}, 'Passwort'), pw), el('label', { class: 'f' }, el('span', {}, 'Passwort wiederholen'), pw2), el('label', { class: 'f' }, el('span', {}, 'Port (nur bei Bedarf ändern)'), port), el('label', { class: 'c' }, vo, el('span', {}, 'Nur zuschauen erlauben (keine Maus, Tastatur und Dateien)')), el('div', { class: 'row' }, go));
+  f.addEventListener('submit', (e) => { e.preventDefault(); if (pw.value !== pw2.value) { toast('Die beiden Passwörter sind verschieden.'); return; } act(go, 'Wird eingerichtet …', () => call('share-install', { password: pw.value, port: port.value, viewOnly: vo.checked }), 'Fertig. Dieser PC ist jetzt freigegeben.')(); });
+  kids.push(f);
+  if (s.installed) { const u = el('button', {}, 'Server aktualisieren / neu starten'); u.onclick = act(u, 'Läuft …', () => call('share-update'), 'Server läuft in der aktuellen Version.'); const r = el('button', { class: 'danger' }, 'Freigabe entfernen'); r.onclick = act(r, 'Läuft …', () => call('share-uninstall'), 'Erledigt.'); kids.push(el('div', { class: 'row' }, u, r)); }
+  b.replaceChildren(...kids);
+}
+// --- Updates ---
+function drawUpdate(u) {
+  const b = $('#upd'); const st = { idle: 'Noch nicht gesucht.', current: 'Du hast die neueste Version.', error: u.error, available: `Version ${u.version} ist verfügbar.`, loading: `Version ${u.version} wird geladen: ${u.percent} %`, ready: `Version ${u.version} ist bereit.` }[u.state];
+  $('#ust').textContent = `Installiert: ${u.current}. ${st}`; $('#uchk').disabled = ['loading', 'ready'].includes(u.state); b.hidden = !['available', 'loading', 'ready'].includes(u.state); if (b.hidden) return;
+  b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'grow' }, st, u.error ? el('div', { class: 'bad' }, u.error) : null), u.state === 'available' ? el('button', { class: 'pri', onclick: guard(() => call('update-install')) }, u.auto ? 'Herunterladen' : 'Auf GitHub öffnen') : u.state === 'ready' ? el('button', { class: 'pri', onclick: guard(() => call('update-restart')) }, 'Installieren und neu starten') : null), u.state === 'loading' ? el('progress', { max: 100, value: u.percent }) : '');
+}
+// Der Dienst läuft getrennt von der App und braucht für ein Update die Windows-Rückfrage
+async function serverNote() {
+  const s = await call('share-status'); const b = $('#srvupd'); b.hidden = !s.outdated; if (!s.outdated) return;
+  const go = el('button', { class: 'pri' }, 'Server aktualisieren'); go.onclick = guard(async () => { await busy(go, 'Läuft …', () => call('share-update')); toast('Server ist aktuell.'); b.hidden = true; });
+  b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'grow' }, `Der Server auf diesem PC ist noch Version ${s.version}.`), go));
+}
+$('#uchk').onclick = guard(() => busy($('#uchk'), 'Suche …', async () => drawUpdate(await call('update-check')))); $('#auto').onchange = guard(() => call('settings', { autoUpdate: $('#auto').checked }));
+call('update-state').then(drawUpdate); serverNote().catch(() => {});
+for (const n of document.querySelectorAll('nav button')) n.onclick = guard(async () => { for (const m of document.querySelectorAll('nav button')) if (m === n) m.setAttribute('aria-current', 'page'); else m.removeAttribute('aria-current'); for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== n.dataset.tab; if (n.dataset.tab === 'share') await shareTab(); });
+$('#add').onclick = () => edit({ type: 'windows' }); $('#scan').onclick = guard(scan); $('#theme').onchange = guard(() => call('settings', { theme: $('#theme').value })); on('home', (ev, d) => { if (ev === 'update') drawUpdate(d); else refresh(); });
+let last = 0; window.addEventListener('focus', () => { if (Date.now() - last > 15000) { last = Date.now(); refresh(); } });
+refresh().then(scan).catch((e) => toast(e.message));

@@ -1,0 +1,170 @@
+import RFB from './novnc/core/rfb.js';
+import { $, el, toast, size } from './dom.js';
+import { mapKey, macKeys, charKeysym } from './keymap.js';
+const { call, on, chanSend, chanClose, pathOf } = window.api;
+let I; let rfb = null; let chan = null; let monitors = []; let monitor = ''; let tries = 0; let retryT; let ended = false; let ready = false;
+const isMac = () => I.conn.type === 'mac'; const opt = (o) => { Object.assign(I.conn, o); return call('options', o).catch((e) => toast(e.message)); };
+const fail = (e) => toast(e.message);
+
+// --- Kanal: verbindet noVNC mit dem Socket im Hauptprozess ---
+class Chan {
+  constructor() { this.id = crypto.randomUUID(); this.readyState = 'connecting'; this.binaryType = 'arraybuffer'; this.protocol = ''; this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null; }
+  send(d) { if (this.readyState === 'open') chanSend(this.id, d.slice()); }
+  close() { if (this.readyState !== 'closed') { this.readyState = 'closed'; chanClose(this.id); } }
+}
+on('chan', (id, ev, d) => {
+  const c = chan; if (!c || c.id !== id) return;
+  if (ev === 'open') { c.readyState = 'open'; c.onopen(); } else if (ev === 'data') c.onmessage({ data: d }); else { c.readyState = 'closed'; if (ev === 'fail') c.error = d; if (c.onclose) c.onclose({}); }
+});
+
+// --- Verbindung ---
+function overlay(title, text, ...btns) { const o = $('#over'); o.hidden = !title; if (title) $('#obox').replaceChildren(el('h2', {}, title), text ? el('p', { class: 'sel' }, text) : '', btns.length ? el('div', { class: 'row' }, ...btns) : ''); }
+const closeBtn = () => el('button', { onclick: () => window.close() }, 'Schließen');
+function connect() {
+  clearTimeout(retryT); ready = false; let authFail = null;
+  if (tries === 0) overlay('Verbindung wird aufgebaut …', I.conn.name || I.conn.host);
+  const c = new Chan(); chan = c;
+  const creds = I.credentials ? { ...I.credentials } : {};
+  const r = new RFB($('#screen'), c, { shared: true, credentials: creds }); rfb = r;
+  r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r);
+  r.addEventListener('connect', () => { ready = true; tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
+  r.addEventListener('credentialsrequired', async () => { const pw = await ask('Passwort', `Passwort für ${I.conn.name || I.conn.host}`, '', true); if (pw === null) { ended = true; window.close(); return; } I.credentials = { ...I.credentials, password: pw.value }; await call('password', pw.value, pw.remember); if (rfb === r) r.sendCredentials(I.credentials); });
+  r.addEventListener('securityfailure', (e) => { authFail = e.detail.reason || 'Benutzername oder Passwort ist falsch.'; });
+  r.addEventListener('serververification', async (e) => { const fp = [...new Uint8Array(await crypto.subtle.digest('SHA-256', e.detail.publickey))].slice(0, 8).map((x) => x.toString(16).padStart(2, '0')).join('-'); const b = el('button', { class: 'pri' }, 'Vertrauen und verbinden'); b.onclick = () => { overlay('Verbindung wird aufgebaut …'); r.approveServer(); }; overlay('Server bestätigen', `Fingerabdruck: ${fp}`, b, closeBtn()); });
+  r.addEventListener('clipboard', (e) => { if (!I.own) call('clip-from-vnc', e.detail.text); });
+  r.addEventListener('disconnect', () => {
+    if (rfb !== r) return; rfb = null; const err = c.error; if (ended) return;
+    const again = el('button', { class: 'pri', onclick: () => { tries = 0; connect(); } }, 'Erneut verbinden');
+    if (authFail || (err && ['auth', 'blocked', 'mitm'].includes(err.code))) { const p = el('button', { class: 'pri', onclick: async () => { const x = await ask('Passwort', 'Passwort neu eingeben', '', true); if (!x) return; if (I.credentials) I.credentials.password = x.value; await call('password', x.value, x.remember); tries = 0; connect(); } }, 'Passwort neu eingeben'); overlay('Anmeldung nicht möglich', authFail ? `Der Server hat die Anmeldung abgelehnt (${authFail}).` : err.message, p, closeBtn()); return; }
+    tries++; const wait = Math.min(15, 2 ** (tries - 1)); overlay(ready ? 'Verbindung unterbrochen' : 'Keine Verbindung', `${err ? err.message : 'Die Gegenstelle hat die Verbindung beendet.'} Neuer Versuch in ${wait} s …`, again, closeBtn()); retryT = setTimeout(connect, wait * 1000);
+  });
+  call('chan-open', c.id, monitor).catch(fail);
+}
+
+// --- Ansicht: Monitor-Ausschnitt und Skalierung ---
+// Der eigene Server schickt nur den gewählten Monitor. Bei fremden Servern wird ein Ausschnitt gezeigt.
+function region(d) {
+  if (I.own || !monitor || monitor === '*') return null; const m = monitors.find((x) => x.id === monitor); if (!m || !d.width) return null;
+  const x = Math.min(Math.max(0, Math.round(m.x)), d.width - 1); const y = Math.min(Math.max(0, Math.round(m.y)), d.height - 1);
+  return { x, y, w: Math.max(1, Math.min(Math.round(m.w), d.width - x)), h: Math.max(1, Math.min(Math.round(m.h), d.height - y)) };
+}
+function hookView(r) {
+  r._updateClip = function clip() {
+    const d = this._display; const g = region(d);
+    if (!g) { if (d.clipViewport) d.clipViewport = false; else d.viewportChangeSize(); return; }
+    if (!d.clipViewport) d.clipViewport = true;
+    d.viewportChangeSize(g.w, g.h); d.viewportChangePos(g.x - d._viewportLoc.x, g.y - d._viewportLoc.y);
+  };
+  r._updateScale = function scale() {
+    const d = this._display; const g = region(d) || { w: d.width, h: d.height }; if (!g.w || !g.h) return; const s = $('#scale').value;
+    // 100 % heißt: 1 Bildpunkt dort = 1 Bildpunkt hier, auch bei 125 % oder 150 % Windows-Skalierung
+    if (s === 'fit') { const b = this._screen.getBoundingClientRect(); this._screen.style.overflow = 'hidden'; d.scale = Math.min(b.width / g.w, b.height / g.h); } else { this._screen.style.overflow = 'auto'; d.scale = Number(s) / window.devicePixelRatio; }
+  };
+  const orig = r._handleExtendedDesktopSize;
+  r._handleExtendedDesktopSize = function eds() {
+    const at = this._sock._rQi; const ok = orig.call(this); if (!ok) return ok;
+    const q = new DataView(this._sock._rQ.buffer, at); const n = q.getUint8(0); const l = [];
+    for (let i = 0; i < n; i++) { const o = 4 + 16 * i; l.push({ id: `s${q.getUint32(o)}`, x: q.getUint16(o + 4), y: q.getUint16(o + 6), w: q.getUint16(o + 8), h: q.getUint16(o + 10) }); }
+    if (n > 1) { this._gotScreens = true; setMonitors(l); } else if (this._gotScreens) { this._gotScreens = false; setMonitors([]); }
+    return ok;
+  };
+}
+const applyView = () => { if (rfb && ready) { rfb._updateClip(); rfb._updateScale(); } };
+let dpr = window.devicePixelRatio; window.addEventListener('resize', () => { if (dpr !== window.devicePixelRatio) { dpr = window.devicePixelRatio; applyView(); } });
+function setMonitors(l) {
+  monitors = l; const s = $('#mon'); const nm = (m, i) => `Monitor ${i + 1} (${Math.round(m.w)}×${Math.round(m.h)}${m.primary ? ', Haupt' : ''})`; const o = l.map((m, i) => el('option', { value: m.id }, nm(m, i)));
+  if (I.own) { if (l.length > 1) o.push(el('option', { value: '*' }, 'Alle Monitore')); if (!l.some((m) => m.id === monitor) && !(monitor === '*' && l.length > 1)) monitor = (l.find((m) => m.primary) || l[0])?.id || ''; } else { o.unshift(el('option', { value: '' }, l.length ? 'Alle Monitore' : 'Ganzer Bildschirm')); if (!l.some((m) => m.id === monitor)) monitor = ''; o.push(el('option', { value: '#' }, 'Aufteilen …')); }
+  s.replaceChildren(...o); s.value = monitor; s.hidden = I.own && l.length < 2; $('#msep').hidden = s.hidden; $('#neww').hidden = l.length < 2; applyView();
+}
+function pick(id) { monitor = id; $('#mon').value = id; opt({ monitor: id }); if (I.own && rfb && ready) { const b = new TextEncoder().encode(id); chan.send(new Uint8Array([250, b.length, ...b])); } applyView(); if (rfb) rfb.focus(); }
+$('#mon').onchange = () => { const v = $('#mon').value; if (v === '#') { $('#mon').value = monitor; regions(); } else pick(v); };
+// Anteile (0..1) in Bildpunkte umrechnen, sobald die Bildgröße bekannt ist
+const frac = (l) => { const d = rfb._display; return l.map((m, i) => ({ id: `m${i}`, x: m.x * d.width, y: m.y * d.height, w: m.w * d.width, h: m.h * d.height })); };
+let pending = null; const useFrac = (l) => { if (!rfb || !ready || !rfb._display.width) { pending = l; setTimeout(() => pending && useFrac(pending), 300); return; } pending = null; setMonitors(l.length ? frac(l) : []); };
+async function regions() {
+  if (!rfb || !ready) return; const d = rfb._display; $('#regi').textContent = `Gesamtbild: ${d.width} × ${d.height}`; const sync = () => { $('#regcl').hidden = $('#regs').value !== 'c'; }; $('#regs').onchange = sync; if (monitors.length) $('#regc').value = monitors.map((m) => [m.x, m.y, m.w, m.h].map(Math.round).join(',')).join('; '); sync();
+  if (!(await modal($('#reg')))) return; const v = $('#regs').value; let l = [];
+  if (v === 'c') { l = $('#regc').value.split(';').map((p) => p.split(',').map(Number)).filter((p) => p.length === 4 && p.every(Number.isFinite) && p[2] > 0 && p[3] > 0).map(([x, y, w, h]) => ({ x: x / d.width, y: y / d.height, w: w / d.width, h: h / d.height })); if (!l.length) { toast('Die Bereiche konnten nicht gelesen werden.'); return; } } else { const [a, b] = v.split('x').map(Number); if (a * b > 1) for (let y = 0; y < b; y++) for (let x = 0; x < a; x++) l.push({ x: x / a, y: y / b, w: 1 / a, h: 1 / b }); }
+  opt({ regions: l }); useFrac(l);
+}
+$('#scale').onchange = () => { opt({ scale: $('#scale').value }); applyView(); rfb?.focus(); };
+$('#neww').onclick = () => { const o = monitors.find((m) => m.id !== monitor); call('new-window', monitor === '*' || monitor === '' ? monitors[0].id : o.id).catch(fail); };
+
+// --- Tastatur ---
+function hookKeys(r) {
+  r._keyboard.onkeyevent = (ks, code, down, num, caps) => {
+    if (I.own && code === 'CapsLock') return; // Großschreibung ist im Zeichen schon enthalten
+    const k = mapKey(ks, code, { clientMac: I.platform === 'darwin', targetMac: isMac(), ctrlCmd: I.conn.ctrlCmd ?? (I.platform === 'darwin') !== isMac(), swapCmd: !!I.conn.swapCmd });
+    if (k) r._handleKeyEvent(k, code, down, num, caps);
+  };
+}
+const press = (...ks) => { if (!rfb) return; for (const k of ks) rfb.sendKey(k, '', true); for (const k of [...ks].reverse()) rfb.sendKey(k, '', false); rfb.focus(); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function typeClip() {
+  const t = (await call('clip-text')).replace(/\r\n?/g, '\n'); if (!t) { toast('Die Zwischenablage enthält keinen Text.'); return; } if (t.length > 5000) { toast('Der Text ist zum Eintippen zu lang (höchstens 5000 Zeichen).'); return; }
+  const r = rfb; r?.focus(); let n = 0; for (const ch of t) { if (rfb !== r || !r) return; const k = charKeysym(ch); if (k) { r.sendKey(k, '', true); r.sendKey(k, '', false); } if (++n % 5 === 0) await sleep(20); }
+}
+$('#paste').onclick = () => typeClip().catch(fail);
+
+// --- Menüs ---
+let menu = null; const closeMenu = () => { if (menu) { menu.btn.setAttribute('aria-expanded', 'false'); menu.box.remove(); menu = null; } };
+function openMenu(btn, items) {
+  const was = menu?.btn === btn; closeMenu(); if (was) return; const box = el('div', { class: 'menu', role: 'menu' });
+  for (const i of items) { if (!i) continue; if (i === '-') box.append(el('hr')); else if (i.h) box.append(el('div', { class: 'h' }, i.h)); else box.append(el('button', { role: 'menuitem', onclick: () => { closeMenu(); i.f(); } }, i.t, i.on === undefined ? '' : el('span', {}, i.on ? '✓' : ''))); }
+  document.body.append(box); const b = btn.getBoundingClientRect(); box.style.top = `${b.bottom + 4}px`; box.style.left = `${Math.max(6, Math.min(b.left, innerWidth - box.offsetWidth - 6))}px`; btn.setAttribute('aria-expanded', 'true'); menu = { btn, box }; box.querySelector('button')?.focus();
+}
+document.addEventListener('mousedown', (e) => { if (menu && !menu.box.contains(e.target) && !menu.btn.contains(e.target)) closeMenu(); }, true);
+document.addEventListener('keydown', (e) => { if (menu && e.key === 'Escape') { e.stopPropagation(); closeMenu(); } }, true);
+$('#keys').onclick = () => { const X = { ctrl: 0xffe3, alt: 0xffe9, win: 0xffeb, tab: 0xff09, esc: 0xff1b, shift: 0xffe1, del: 0xffff }; const m = macKeys(!!I.conn.swapCmd);
+  openMenu($('#keys'), isMac() ? [{ t: 'Cmd + Tab (App wechseln)', f: () => press(m.cmd, X.tab) }, { t: 'Cmd + Leertaste (Spotlight)', f: () => press(m.cmd, 0x20) }, { t: 'Cmd + Q (App beenden)', f: () => press(m.cmd, 0x71) }, { t: 'Cmd + Option + Esc (Sofort beenden)', f: () => press(m.cmd, m.option, X.esc) }, { t: 'Ctrl + ↑ (Mission Control)', f: () => press(X.ctrl, 0xff52) }]
+    : [{ t: 'Strg + Alt + Entf', f: () => { if (I.own) call('sas').catch(fail); else { rfb?.sendCtrlAltDel(); rfb?.focus(); } } }, { t: 'Windows-Taste', f: () => press(X.win) }, { t: 'Alt + Tab', f: () => press(X.alt, X.tab) }, { t: 'Alt + F4', f: () => press(X.alt, 0xffc1) }, { t: 'Task-Manager (Strg + Umschalt + Esc)', f: () => press(X.ctrl, X.shift, X.esc) }, { t: 'Windows + D (Desktop)', f: () => press(X.win, 0x64) }, { t: 'Windows + L (Sperren)', f: () => press(X.win, 0x6c) }]); };
+$('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => { opt({ quality: v }); if (rfb) rfb.qualityLevel = v; }; const cross = (I.platform === 'darwin') !== isMac(); const cc = I.conn.ctrlCmd ?? cross;
+  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
+
+// --- Vollbild ---
+async function full() { if (document.fullscreenElement) { await document.exitFullscreen(); return; } await document.documentElement.requestFullscreen(); try { await navigator.keyboard?.lock(); } catch { /* nicht unterstützt */ } rfb?.focus(); }
+document.addEventListener('fullscreenchange', () => { const f = !!document.fullscreenElement; document.body.classList.toggle('full', f); $('#fulls').textContent = f ? 'Vollbild beenden' : 'Vollbild'; if (!f) navigator.keyboard?.unlock?.(); else toast('Leiste: Maus an den oberen Rand. Beenden: Strg+Alt+Enter.', 3500); });
+let hideT; document.addEventListener('mousemove', (e) => { if (!document.fullscreenElement) return; if (e.clientY <= 2) { clearTimeout(hideT); $('#bar').classList.add('show'); } else if (e.clientY > 60 && !menu) { clearTimeout(hideT); hideT = setTimeout(() => $('#bar').classList.remove('show'), 350); } }, true);
+$('#fulls').onclick = () => full().catch(fail); $('#quit').onclick = () => { ended = true; window.close(); };
+
+// --- Dialoge ---
+const modal = (d) => new Promise((res) => { d.returnValue = ''; d.showModal(); d.addEventListener('close', () => res(d.returnValue === 'ok'), { once: true }); });
+async function ask(label, title, val = '', pw = false) { $('#askt').textContent = title; $('#askl').textContent = label; const i = $('#aski'); i.type = pw ? 'password' : 'text'; i.value = val; $('#askr').hidden = !pw; const p = modal($('#ask')); i.focus(); i.select(); if (!(await p)) return null; return pw ? { value: i.value, remember: $('#askc').checked } : i.value; }
+
+// --- Dateien ---
+const FI = { dir: '', sep: '/', list: [], sel: new Set(), anchor: 0, seq: 0 }; const joinP = (a, b) => (a === '' ? b : a.endsWith(FI.sep) ? a + b : a + FI.sep + b);
+const svg = (d, c) => { const n = 'http://www.w3.org/2000/svg'; const s = document.createElementNS(n, 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(n, 'path'); p.setAttribute('d', d); p.setAttribute('fill', c); s.append(p); return s; };
+const pathFor = (e) => e.path || joinP(FI.dir, e.name);
+async function nav(p) {
+  const n = ++FI.seq; const l = await call('fs-list', p); if (n !== FI.seq) return; FI.dir = p; FI.sel.clear(); $('#path').value = p || 'Alle Laufwerke';
+  FI.list = l.sort((a, b) => b.dir - a.dir || a.name.localeCompare(b.name, 'de', { numeric: true })); drawFiles();
+}
+function drawFiles() {
+  $('#entries').replaceChildren(...(FI.list.length ? FI.list.map((e, i) => el('div', { class: 'ent', role: 'option', 'aria-selected': FI.sel.has(i), title: e.name, onclick: (v) => { if (v.shiftKey) { FI.sel.clear(); for (let k = Math.min(FI.anchor, i); k <= Math.max(FI.anchor, i); k++) FI.sel.add(k); } else if (v.ctrlKey || v.metaKey) { if (!FI.sel.delete(i)) FI.sel.add(i); FI.anchor = i; } else { FI.sel = new Set([i]); FI.anchor = i; } marks(); }, ondblclick: () => { if (e.dir) nav(pathFor(e)).catch(fail); else download([e]); } }, e.dir ? svg('M1 3h5l1.5 2H15v8.5H1z', 'var(--acc)') : svg('M3 1h7l3 3v11H3z', 'var(--dim)'), el('span', {}, e.name), el('span', { class: 'dim' }, e.dir ? '' : size(e.size)))) : [el('div', { class: 'empty' }, 'Ordner ist leer. Dateien einfach hierher ziehen.')])); marks();
+}
+function marks() { [...$('#entries').children].forEach((c, i) => c.setAttribute('aria-selected', FI.sel.has(i))); $('#get').disabled = !FI.sel.size; }
+const chosen = () => [...FI.sel].map((i) => ({ ...FI.list[i], path: pathFor(FI.list[i]) })); const download = (l, a) => call('download', l.map((e) => ({ ...e, path: pathFor(e) })), !!a).catch(fail);
+async function toggleFiles(show = $('#files').hidden) {
+  $('#files').hidden = !show; $('#fbtn').setAttribute('aria-pressed', show); if (!show) { rfb?.focus(); return; }
+  if (FI.ready) { nav(FI.dir).catch(fail); return; } $('#entries').replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …'));
+  try { const { places, sep } = await call('fs-places'); FI.sep = sep; FI.ready = true; $('#places').replaceChildren(...places.map((p) => el('option', { value: p.path }, p.name)), el('option', { value: '' }, sep === '\\' ? 'Alle Laufwerke' : 'Ganzes System')); await nav(places[0]?.path || ''); } catch (e) { $('#entries').replaceChildren(el('div', { class: 'empty sel' }, e.message)); }
+}
+$('#fbtn').onclick = () => toggleFiles(); $('#places').onchange = () => nav($('#places').value).catch(fail); $('#rel').onclick = () => nav(FI.dir).catch(fail);
+$('#up').onclick = () => { const s = FI.sep; let d = FI.dir; if (!d || d === '/') return; if (d.endsWith(s)) d = d.slice(0, -1); if (/^[A-Z]:$/i.test(d)) { nav('').catch(fail); return; } const i = d.lastIndexOf(s); let u = d.slice(0, i); if (u === '' && s === '/') u = '/'; if (/^[A-Z]:$/i.test(u)) u += s; nav(u).catch(fail); };
+$('#path').onkeydown = (e) => { if (e.key === 'Enter') nav($('#path').value.trim()).catch(fail); };
+$('#send').onclick = () => call('upload', FI.dir).catch(fail); $('#get').onclick = () => download(chosen());
+$('#fmore').onclick = () => openMenu($('#fmore'), [FI.sel.size && { t: 'Herunterladen in …', f: () => download(chosen(), true) }, { t: 'Neuer Ordner', f: async () => { const n = await ask('Name', 'Neuer Ordner'); if (n) await call('fs-mkdir', joinP(FI.dir, n)).then(() => nav(FI.dir)).catch(fail); } }, FI.sel.size === 1 && { t: 'Umbenennen', f: async () => { const [e] = chosen(); const n = await ask('Neuer Name', 'Umbenennen', e.name); if (n && n !== e.name) await call('fs-rename', e.path, joinP(FI.dir, n)).then(() => nav(FI.dir)).catch(fail); } }, FI.sel.size && { t: 'Löschen', f: () => call('fs-remove', chosen()).then((r) => r && nav(FI.dir)).catch(fail) }]);
+for (const [sel, dir] of [['#screen', () => ''], ['#files', () => FI.dir]]) { const t = $(sel); const mark = sel === '#files' ? $('#entries') : t;
+  t.addEventListener('dragover', (e) => { if (I.hasFiles && e.dataTransfer.types.includes('Files')) { e.preventDefault(); mark.classList.add('drop'); } }); t.addEventListener('dragleave', () => mark.classList.remove('drop'));
+  t.addEventListener('drop', (e) => { e.preventDefault(); mark.classList.remove('drop'); const f = [...e.dataTransfer.files].map(pathOf).filter(Boolean); if (f.length && I.hasFiles) { const d = dir(); call('upload', d, f).then(() => { if (!d) toast('Wird übertragen.'); }).catch(fail); if ($('#files').hidden) toggleFiles(true); } }); }
+document.addEventListener('dragover', (e) => e.preventDefault()); document.addEventListener('drop', (e) => e.preventDefault());
+function job(j) {
+  let b = document.getElementById(`j${j.id}`); if (!b) { b = el('div', { class: 'job', id: `j${j.id}` }); $('#jobs').prepend(b); } const run = ['läuft', 'wartet'].includes(j.state);
+  b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'nm grow' }, `${j.kind === 'up' ? '↑' : '↓'} ${j.name || 'Vorbereitung …'}`), run ? el('button', { onclick: () => call('cancel-transfer', j.id) }, 'Abbrechen') : j.state === 'fertig' && j.target ? el('button', { onclick: () => call('reveal', j.id) }, 'Anzeigen') : null), run ? el('progress', { max: j.total || 1, value: j.done }) : el('span', { class: j.state === 'fehler' ? 'bad sel' : 'dim' }, j.state === 'fehler' ? j.error : j.state === 'fertig' ? `Fertig, ${size(j.total)}` : 'Abgebrochen'));
+  if (!run) { if (j.kind === 'up' && FI.ready && !$('#files').hidden) nav(FI.dir).catch(() => {}); if (j.state === 'fehler') toast(`Übertragung fehlgeschlagen: ${j.error}`); }
+}
+on('session', (ev, d) => { if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
+
+I = await call('init'); document.title = I.conn.name || I.conn.host; monitor = I.monitor || ''; $('#scale').value = I.conn.scale || 'fit'; $('#fbtn').hidden = !I.hasFiles;
+setMonitors([]); monitor = I.monitor || ''; if (I.own && I.monitors.length) setMonitors(I.monitors); else if (!I.own && (I.conn.regions?.length || I.monitors.length)) { const keep = monitor; const l = I.conn.regions?.length ? I.conn.regions : I.monitors; const w = setInterval(() => { if (ready) { clearInterval(w); setMonitors(frac(l)); if (monitors.some((m) => m.id === keep)) pick(keep); } }, 200); }
+connect();

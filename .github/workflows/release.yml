@@ -1,0 +1,80 @@
+# Jeder Push auf main baut, testet und veröffentlicht eine neue Version (reine Änderungen am README nicht).
+# Nummer: "version" aus app/package.json, wenn sie höher ist als die letzte Veröffentlichung,
+# sonst wird die letzte Stelle automatisch hochgezählt (1.1.0 -> 1.1.1).
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  version:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          set -euo pipefail
+          want=$(jq -r .version app/package.json)
+          last=$(gh release list --limit 100 --json tagName --jq '.[].tagName' | sed -n -E 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | sort -V | tail -n 1)
+          if [ -n "$last" ] && [ "$(printf '%s\n' "$want" "$last" | sort -V | tail -n 1)" = "$last" ]; then
+            want="${last%.*}.$(( ${last##*.} + 1 ))"
+          fi
+          echo "version=$want" | tee -a "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, cmd: 'dist:win' }
+          - { os: macos-latest, cmd: 'dist:mac' }
+    runs-on: ${{ matrix.os }}
+    defaults: { run: { working-directory: app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+      - run: npm ci
+      - run: npm test
+      - run: go vet . && go test .
+        if: runner.os == 'macOS'
+        working-directory: server
+      - run: npm run ${{ matrix.cmd }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.blockmap
+            dist/latest.yml
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - name: Veröffentlichen
+        run: |
+          grep -qx "version: $VERSION" files/latest.yml
+          gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "RemoteLink $VERSION" --generate-notes
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}

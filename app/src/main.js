@@ -1,0 +1,150 @@
+'use strict';
+const { app, BrowserWindow, Menu, ipcMain, protocol, nativeTheme, dialog, shell, session, clipboard } = require('electron');
+const path = require('path'); const fs = require('fs');
+const isMac = process.platform === 'darwin';
+if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
+
+const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater');
+const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
+
+// Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
+for (const f of ['disable-component-update', 'disable-background-networking', 'no-pings']) app.commandLine.appendSwitch(f);
+protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
+if (!app.requestSingleInstanceLock()) app.quit();
+
+const UI = path.join(__dirname, '..', 'ui'); const NOVNC = path.join(__dirname, '..', 'node_modules', '@novnc', 'novnc');
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'";
+
+function serveUi() {
+  protocol.handle('app', async (req) => {
+    const u = new URL(req.url); let base = UI; let p = decodeURIComponent(u.pathname);
+    if (p.startsWith('/novnc/')) { base = NOVNC; p = p.slice(6); }
+    const f = path.normalize(path.join(base, p));
+    if (u.host !== 'ui' || !f.startsWith(base + path.sep)) return new Response('', { status: 404 });
+    try { return new Response(await fs.promises.readFile(f), { headers: { 'content-type': `${MIME[path.extname(f)] || 'application/octet-stream'}; charset=utf-8`, 'content-security-policy': CSP } }); } catch { return new Response('', { status: 404 }); }
+  });
+}
+
+// Unerwartete Fehler protokollieren statt die App mit einem Dialog zu blockieren
+const logErr = (e) => { try { console.error(e); fs.appendFileSync(path.join(app.getPath('userData'), 'fehler.log'), `${new Date().toISOString()} ${(e && e.stack) || e}\n`); } catch { /* egal */ } };
+process.on('uncaughtException', logErr); process.on('unhandledRejection', logErr);
+
+let home = null; const sessions = new Map(); const winInfo = new Map(); // webContents.id -> {session, monitor}
+const bg = () => (nativeTheme.shouldUseDarkColors ? '#16181c' : '#f5f5f3');
+const webPreferences = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false };
+const icon = path.join(__dirname, '..', 'build', 'icon.png');
+
+function showHome() {
+  if (home) { if (home.isMinimized()) home.restore(); home.show(); home.focus(); return; }
+  home = new BrowserWindow({ width: 980, height: 700, minWidth: 720, minHeight: 520, title: 'RemoteLink', backgroundColor: bg(), icon, show: false, webPreferences });
+  home.once('ready-to-show', () => home.show()); home.on('closed', () => { home = null; });
+  home.loadURL('app://ui/home.html');
+}
+
+function openWindow(s, monitor) {
+  const b = s.conn.bounds || {};
+  const w = new BrowserWindow({ width: b.width || 1280, height: b.height || 820, minWidth: 560, minHeight: 360, title: s.conn.name || s.conn.host, backgroundColor: bg(), icon, webPreferences });
+  winInfo.set(w.webContents.id, { session: s, monitor }); const id = w.webContents.id; w.on('closed', () => winInfo.delete(id));
+  w.on('resized', () => { if (!w.isFullScreen() && !w.isMaximized()) { const { width, height } = w.getBounds(); store.patch(s.conn.id, { bounds: { width, height } }); } });
+  s.attach(w); w.webContents.setIgnoreMenuShortcuts(true);
+  w.webContents.on('before-input-event', (e, i) => {
+    // Strg+Alt+Enter schaltet das Vollbild um; alles andere geht an das Zielgerät
+    if (i.type === 'keyDown' && i.key === 'Enter' && i.alt && (i.control || i.meta)) { e.preventDefault(); w.webContents.send('session', 'toggle-fullscreen'); }
+  });
+  w.on('page-title-updated', (e) => e.preventDefault());
+  w.loadURL('app://ui/session.html');
+}
+
+async function connect(id, password) {
+  const c = store.get(id); if (!c) throw new Error('Verbindung nicht gefunden.');
+  const old = [...sessions.values()].find((s) => s.conn.id === id && s.windows.size);
+  if (old) { const w = [...old.windows][0]; if (w.isMinimized()) w.restore(); w.focus(); return { ok: true }; }
+  const pw = password !== undefined ? password : store.password(id);
+  if (!pw && c.type !== 'vnc') return { needPassword: true };
+  const s = new Session(c, pw, (x) => { sessions.delete(x.id); if (home) home.webContents.send('home', 'refresh'); }); sessions.set(s.id, s);
+  store.patch(id, { lastUsed: Date.now() }); openWindow(s, c.monitor || ''); return { ok: true };
+}
+
+// --- Schnittstelle zur Oberfläche; Fehler kommen als {error} zurück ---
+const isHome = (e) => home && e.sender === home.webContents;
+const handle = (ch, guard, fn) => ipcMain.handle(ch, async (e, ...a) => {
+  try { if (!e.senderFrame || !e.senderFrame.url.startsWith('app://ui/')) throw new Error('Nicht erlaubt'); const ctx = guard(e); if (!ctx) throw new Error('Nicht erlaubt'); return { value: await fn(ctx, ...a) }; } catch (x) { return { error: x.message || String(x) }; }
+});
+const H = (ch, fn) => handle(ch, isHome, (_, ...a) => fn(...a));
+const S = (ch, fn) => handle(ch, (e) => { const i = winInfo.get(e.sender.id); return i && { ...i, info: i, win: BrowserWindow.fromWebContents(e.sender) }; }, fn);
+
+H('list', () => ({ connections: store.list(), active: [...sessions.values()].map((s) => s.conn.id), settings: store.settings(), canEncrypt: store.canEncrypt(), platform: process.platform, version: app.getVersion() }));
+H('save', (c) => {
+  const host = String(c.host || '').trim(); if (!host || /[\s/\\]/.test(host)) throw new Error('Bitte einen Namen oder eine IP-Adresse eintragen.');
+  if (!['windows', 'mac', 'vnc'].includes(c.type)) throw new Error('Unbekannte Art.');
+  for (const k of ['port', 'sshPort']) if (c[k] && !(Number(c[k]) > 0 && Number(c[k]) < 65536)) throw new Error('Der Port ist ungültig.');
+  if (c.type === 'mac' && !c.user) throw new Error('Beim Mac wird der Benutzername gebraucht.');
+  return store.put({ ...c, host });
+});
+H('remove', async (id) => {
+  const c = store.get(id); const r = await dialog.showMessageBox(home, { type: 'question', message: `Verbindung „${c.name || c.host}“ löschen?`, buttons: ['Löschen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true });
+  if (r.response === 0) store.remove(id);
+});
+H('connect', connect);
+H('discover', () => net.discover());
+H('diagnose', (c) => { const pw = c.password !== undefined ? c.password : store.password(c.id); return net.diagnose(c, pw, async () => { (await Ssh.connect(sshTarget(c, pw))).close(); }); });
+H('reachable', async (id) => { const c = store.get(id); if (!c) return false; return net.tcp(c.host, net.portOf(c), 2500).then((s) => { s.destroy(); return true; }, () => false); });
+H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length) throw new Error('Dafür muss einmal eine Verbindung zu diesem PC bestanden haben.'); await net.wake(c.macs); });
+H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (typeof p.autoUpdate === 'boolean') store.setSettings({ autoUpdate: p.autoUpdate }); return store.settings(); });
+H('share-status', share.status); H('share-install', share.install); H('share-update', share.update);
+H('share-uninstall', async () => { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Freigabe von diesem PC entfernen?', detail: 'Danach kann niemand mehr auf diesen PC zugreifen, bis du sie wieder einrichtest.', buttons: ['Entfernen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true }); if (r.response === 0) await share.uninstall(); });
+H('update-state', () => updater.get()); H('update-check', () => updater.check()); H('update-install', () => updater.install());
+H('update-restart', async () => {
+  if (sessions.size) { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Offene Verbindungen werden getrennt.', detail: 'RemoteLink startet nach dem Update neu.', buttons: ['Jetzt installieren', 'Später'], defaultId: 0, cancelId: 1, noLink: true }); if (r.response !== 0) return; }
+  updater.restart();
+});
+H('copy', (t) => clipboard.writeText(String(t)));
+
+S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: s.own || !!conn.ssh }; });
+S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
+S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
+S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); });
+S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
+S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
+S('clip-sync', ({ session: s }) => { if (!s.own && !(s.ssh && !s.ssh.closed && s.conn.type === 'mac')) { s.lastClip = null; s.pushClip(); } });
+S('clip-text', () => clipboard.readText());
+S('clip-from-vnc', ({ session: s }, t) => { if (!(s.conn.type === 'mac' && s.ssh && !s.ssh.closed)) s.remoteClip(String(t)); });
+S('fs-places', async ({ session: s }) => { const f = await s.files(); return { places: f.places, sep: f.sep }; });
+S('fs-list', async ({ session: s }, p) => (await s.files()).list(p));
+S('fs-mkdir', async ({ session: s }, p) => (await s.files()).mkdir(p));
+S('fs-rename', async ({ session: s }, a, b) => (await s.files()).rename(a, b));
+S('fs-remove', async ({ session: s, win }, list) => {
+  const r = await dialog.showMessageBox(win, { type: 'warning', message: list.length === 1 ? `„${list[0].name}“ am Zielgerät endgültig löschen?` : `${list.length} Einträge am Zielgerät endgültig löschen?`, detail: 'Die Dateien landen nicht im Papierkorb.', buttons: ['Löschen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true });
+  if (r.response !== 0) return false; const f = await s.files(); for (const e of list) await f.remove(e.path); return true;
+});
+S('upload', async ({ session: s, win }, dir, files) => {
+  if (!files) { const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], title: 'Dateien zum Übertragen wählen' }); if (r.canceled) return; files = r.filePaths; }
+  s.transfers.add({ kind: 'up', files, dir: dir || (await s.files()).places[0].path });
+});
+S('download', async ({ session: s, win }, files, ask) => {
+  let dir = app.getPath('downloads'); if (ask) { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], title: 'Speichern in' }); if (r.canceled) return; dir = r.filePaths[0]; }
+  s.transfers.add({ kind: 'down', files, dir });
+});
+S('cancel-transfer', ({ session: s }, id) => s.transfers.cancel(id));
+S('reveal', ({ session: s }, id) => { const j = s.transfers.jobs.find((x) => x.id === id); if (j && j.result) shell.showItemInFolder(j.result); });
+S('home', () => showHome());
+ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) c.sock.write(Buffer.from(d)); });
+ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.win.webContents === e.sender) i.session.closeChan(id); });
+
+app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
+app.on('second-instance', showHome); app.on('activate', showHome);
+app.on('window-all-closed', () => { if (!isMac) app.quit(); });
+app.whenReady().then(() => {
+  // Rechtschreibprüfung aus: sonst lädt Chromium Wörterbücher von Google-Servern
+  session.defaultSession.setSpellCheckerDictionaryDownloadURL('app://ui/kein-woerterbuch/'); session.defaultSession.setSpellCheckerEnabled(false);
+  nativeTheme.themeSource = store.settings().theme;
+  Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
+  const allowed = ['fullscreen', 'keyboardLock', 'pointerLock'];
+  session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(allowed.includes(p)));
+  session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
+  serveUi(); showHome();
+  updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
+  const auto = () => { if (store.settings().autoUpdate) updater.check(); };
+  if (app.isPackaged) { setTimeout(auto, 5000); setInterval(auto, 12 * 3600 * 1000); }
+});
