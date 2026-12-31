@@ -168,6 +168,7 @@ type winCapturer struct {
 	areaAt time.Time
 	desk   desktopFollower
 	d      *dib
+	dup    duplicator
 	req    chan func()
 	stop   chan struct{}
 	curH   uintptr
@@ -187,6 +188,7 @@ func newCapturer(m string, drawCursor bool) Capturer {
 			case f := <-c.req:
 				f()
 			case <-c.stop:
+				c.dup.close()
 				c.d.free()
 				return
 			}
@@ -259,6 +261,7 @@ func (c *winCapturer) Grab() (w, h int, pix []byte, err error) {
 	c.do(func() {
 		if c.desk.follow(false) {
 			c.curH = 0
+			c.dup.close()
 			c.mu.Lock()
 			c.areaAt = time.Time{}
 			c.mu.Unlock()
@@ -269,6 +272,10 @@ func (c *winCapturer) Grab() (w, h int, pix []byte, err error) {
 			if c.d, err = newDIB(a.W, a.H); err != nil {
 				return
 			}
+		}
+		if !c.draw && c.mon != "*" && c.dup.grab(a, c.d.pix) {
+			w, h, pix = a.W, a.H, c.d.pix
+			return
 		}
 		dc, _, e := pGetDC.Call(0)
 		if dc == 0 {

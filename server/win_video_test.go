@@ -65,9 +65,24 @@ func TestWindowsEncoder(t *testing.T) {
 		t.Fatal("Encoder hält Bilder zurück")
 	}
 	e.Close()
-	c := newCapturer("", false)
+	c := newCapturer("", false).(*winCapturer)
 	defer c.Close()
-	c.Grab()
+	_, _, a, _ := c.Grab()
+	a = append([]byte{}, a...)
+	t.Logf("über die Grafikkarte: %v (Fehler %d)", c.dup.filled, c.dup.fails)
+	g := newCapturer("", true)
+	_, _, b, _ := g.Grab()
+	diff := 0
+	for i := range a {
+		if i%4 != 3 && a[i] != b[i] {
+			diff++
+		}
+	}
+	g.Close()
+	t.Logf("Unterschied der beiden Aufnahmearten: %d von %d Werten (Zeiger)", diff, len(a))
+	if diff > len(a)/20 {
+		t.Error("Bilder unterscheiden sich")
+	}
 	s := time.Now()
 	for i := 0; i < 20; i++ {
 		c.Grab()

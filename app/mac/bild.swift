@@ -79,6 +79,7 @@ final class Encoder {
     guard VTCompressionSessionPrepareToEncodeFrames(s) == noErr else { return nil }
     var v: CFTypeRef?
     if VTSessionCopyProperty(s, key: kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder, allocator: nil, valueOut: &v) == noErr { hw = (v as? Bool) ?? false }
+    if onlyHardware { hw = true }
   }
   deinit { if let s { VTCompressionSessionInvalidate(s) } }
   func rate(_ kbit: Int) { if let s { VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: kbit * 1000 as CFNumber) } }
