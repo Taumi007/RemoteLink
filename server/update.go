@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -13,6 +16,28 @@ import (
 
 // Variable nur für den Test: -ldflags "-X main.releaseURL=…"
 var releaseURL = "https://github.com/Taumi007/RemoteLink/releases/download/"
+
+// Öffentlicher Schlüssel, mit dem jede Veröffentlichung unterschrieben ist (bei einem Wechsel mehrere mit
+// Komma). Muss gleich sein wie KEY in app/src/signed.js.
+var updateKey = ""
+
+const signedFile = "signiert.txt"
+
+// signedList prüft die Unterschrift in Zeile 1 und liefert Version und Prüfsummenliste.
+func signedList(b []byte) (v, list string, err error) {
+	line, body, _ := strings.Cut(string(b), "\n")
+	sig, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(line))
+	ok := false
+	for _, k := range strings.Split(updateKey, ",") {
+		key, err := base64.StdEncoding.DecodeString(k)
+		ok = ok || err == nil && len(key) == ed25519.PublicKeySize && ed25519.Verify(key, []byte(body), sig)
+	}
+	if !ok {
+		return "", "", errors.New("Die Unterschrift des Updates stimmt nicht.")
+	}
+	head, list, _ := strings.Cut(body, "\n")
+	return strings.TrimPrefix(head, "RemoteLink "), list, nil
+}
 
 var versionRe = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,4}$`)
 

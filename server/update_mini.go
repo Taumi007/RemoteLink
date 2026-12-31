@@ -32,12 +32,15 @@ func (s *Server) checkMini() error {
 	if !mini || !isService() {
 		return nil
 	}
-	b, err := fetch(strings.Replace(releaseURL, "/releases/download/", "/releases/latest/download/", 1)+"server-sha256.txt", 64<<10)
+	b, err := fetch(strings.Replace(releaseURL, "/releases/download/", "/releases/latest/download/", 1)+signedFile, 64<<10)
 	if err != nil {
 		return err
 	}
-	v := miniVersion(string(b))
-	if v == "" {
+	v, list, err := signedList(b)
+	if err != nil {
+		return err
+	}
+	if miniVersion(list) != v || v == "" {
 		return errors.New("Die Liste der Versionen ist unvollständig.")
 	}
 	if newer(v, version) {

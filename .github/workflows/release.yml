@@ -71,8 +71,15 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with: { path: quelle }
       - uses: actions/download-artifact@v4
         with: { path: files, merge-multiple: true }
+      - name: Unterschreiben
+        run: node quelle/app/build/sign.js files "$VERSION"
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          SIGN_KEY: ${{ secrets.SIGN_KEY }}
       - name: Veröffentlichen
         run: |
           (cd files && sha256sum -c server-sha256.txt)

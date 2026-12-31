@@ -79,16 +79,23 @@ func selfUpdate(v string) error {
 		name = miniName(v)
 	}
 	base := releaseURL + "v" + v + "/"
-	list, err := fetch(base+"server-sha256.txt", 64<<10)
+	sl, err := fetch(base+signedFile, 64<<10)
 	if err != nil {
 		return err
+	}
+	sv, list, err := signedList(sl)
+	if err != nil {
+		return err
+	}
+	if sv != v {
+		return errors.New("Die Unterschrift gehört zu einer anderen Version.")
 	}
 	b, err := fetch(base+name, 100<<20)
 	if err != nil {
 		return err
 	}
 	sum := sha256.Sum256(b)
-	if want := checksum(string(list), name); want == "" || want != hex.EncodeToString(sum[:]) {
+	if want := checksum(list, name); want == "" || want != hex.EncodeToString(sum[:]) {
 		return errors.New("Prüfsumme stimmt nicht.")
 	}
 	// Der Ordner gehört SYSTEM und den Administratoren; niemand sonst kann die Datei austauschen

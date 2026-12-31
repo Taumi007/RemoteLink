@@ -1,9 +1,10 @@
 'use strict';
 // Updates von GitHub. Installierte Windows-Version: laden und installieren.
 // Mac: siehe macupdate.js. Portable Version, oder wenn der Ordner schreibgeschützt ist: Hinweis mit Link.
-const { app, shell, net } = require('electron'); const fs = require('fs'); const path = require('path'); const M = require('./macupdate');
+const { app, shell, net } = require('electron'); const fs = require('fs'); const path = require('path'); const M = require('./macupdate'); const signed = require('./signed');
 const REPO = 'Taumi007/RemoteLink'; const PAGE = `https://github.com/${REPO}/releases/latest`;
 const testUrl = app.isPackaged ? '' : process.env.REMOTELINK_UPDATE_URL || '';
+const testKey = app.isPackaged ? undefined : process.env.REMOTELINK_UPDATE_KEY; const signedList = (v) => signed.load((u, o) => net.fetch(u, o), testUrl || `https://github.com/${REPO}/releases/download/v${v}/`, v, testKey);
 
 const logErr = (e) => { try { fs.appendFileSync(path.join(app.getPath('userData'), 'fehler.log'), `${new Date().toISOString()} Update: ${e.message}\n`); } catch { /* egal */ } };
 let state = { state: 'idle', current: app.getVersion() }; let notify = () => {}; let up = null; let busy = null;
@@ -34,11 +35,19 @@ async function check() {
   })();
   return busy;
 }
+// Der Updater prüft nur, ob der Download heil ist. Ob er von uns stammt, sagt erst die Unterschrift.
+async function loadWindows(version, list) {
+  const files = await updater().downloadUpdate(); const f = files.find((x) => x.endsWith('.exe')); const good = ['x64', 'arm64'].map((a) => list[`RemoteLink-Setup-${version}-${a}.exe`]).filter(Boolean);
+  if (!f || !good.includes(await signed.hash(f))) { for (const x of files) fs.rmSync(x, { force: true }); up = null; await updater().checkForUpdates().catch(() => {}); throw signed.bad('Die Unterschrift des Updates stimmt nicht.'); }
+}
 async function install() {
   if (state.state !== 'available') return state;
   if (!canInstall()) { await shell.openExternal(PAGE); return state; }
   const { version } = state; set({ state: 'loading', version, percent: 0 });
-  try { if (mac) await M.prepare((u, o) => net.fetch(u, o), rel, process.execPath, process.arch, 'app.remotelink.desktop', (percent) => set({ state: 'loading', version, percent })); else await updater().downloadUpdate(); return set({ state: 'ready', version }); } catch (e) { logErr(e); return set({ state: 'available', version, error: `Update wurde nicht geladen: ${e.show ? e.show : /sha512/i.test(e.message) ? 'Prüfsumme stimmt nicht.' : 'Verbindung prüfen und noch einmal versuchen.'}` }); }
+  try { const list = await signedList(version);
+    if (mac) { const a = M.pick(rel, process.arch); if (a) { if (!list[a.name]) throw signed.bad('Für dieses Update gibt es keine Prüfsumme.'); a.digest = `sha256:${list[a.name]}`; } }
+    if (mac) await M.prepare((u, o) => net.fetch(u, o), rel, process.execPath, process.arch, 'app.remotelink.desktop', (percent) => set({ state: 'loading', version, percent })); else await loadWindows(version, list);
+    return set({ state: 'ready', version }); } catch (e) { logErr(e); return set({ state: 'available', version, error: `Update wurde nicht geladen: ${e.show ? e.show : /sha512/i.test(e.message) ? 'Prüfsumme stimmt nicht.' : 'Verbindung prüfen und noch einmal versuchen.'}` }); }
 }
 function restart() {
   if (state.state !== 'ready') return; if (!mac) { updater().quitAndInstall(true, true); return; }
