@@ -15,20 +15,24 @@ import (
 type Input interface {
 	Key(keysym uint32, down bool)
 	Pointer(mask, x, y int)
+	Scan(code uint16, down bool)
+	Wheel(x, y int)
 	ReleaseAll()
 }
 type nullInput struct{}
 
-func (nullInput) Key(k uint32, d bool) { log.Printf("key %x %v", k, d) }
-func (nullInput) Pointer(m, x, y int)  { log.Printf("ptr %d %d %d", m, x, y) }
-func (nullInput) ReleaseAll()          {}
-func newInput(Capturer) Input          { return nullInput{} }
-func keepAwake(bool)                   {}
-func isService() bool                  { return false }
-func sendSAS() error                   { return nil }
-func lockWorkstation()                 {}
-func privacyPossible() bool            { return true }
-func lockFirst()                       { log.Print("PC gesperrt") }
+func (nullInput) Key(k uint32, d bool)  { log.Printf("key %x %v", k, d) }
+func (nullInput) Pointer(m, x, y int)   { log.Printf("ptr %d %d %d", m, x, y) }
+func (nullInput) Scan(c uint16, d bool) { log.Printf("scan %x %v", c, d) }
+func (nullInput) Wheel(x, y int)        { log.Printf("wheel %d %d", x, y) }
+func (nullInput) ReleaseAll()           {}
+func newInput(Capturer) Input           { return nullInput{} }
+func keepAwake(bool)                    {}
+func isService() bool                   { return false }
+func sendSAS() error                    { return nil }
+func lockWorkstation()                  {}
+func privacyPossible() bool             { return true }
+func lockFirst()                        { log.Print("PC gesperrt") }
 func startPrivacy() (func(), error) {
 	log.Print("ausgeblendet")
 	return func() { log.Print("wieder sichtbar") }, nil

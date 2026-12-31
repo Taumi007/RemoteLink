@@ -19,6 +19,7 @@ type castOpts struct {
 	Height  int  `json:"height"` // 720..2160
 	Kbit    int  `json:"kbit"`
 	Speaker bool `json:"speaker"` // Ton geht an einen Lautsprecher statt an den Fernseher
+	Wav     bool `json:"wav"`     // unkomprimiert: Sonos puffert dann nur Bruchteile einer Sekunde
 }
 
 func (o castOpts) clean() castOpts {
@@ -34,7 +35,7 @@ func (o castOpts) clean() castOpts {
 		}
 		return v
 	}
-	return castOpts{Audio: lim(o.Audio, 0, 0, 2), FPS: lim(o.FPS, 30, 10, 60), Height: lim(o.Height, 1080, 360, 2160), Kbit: lim(o.Kbit, 8000, 500, 50000), Speaker: o.Speaker}
+	return castOpts{Audio: lim(o.Audio, 0, 0, 2), FPS: lim(o.FPS, 30, 10, 60), Height: lim(o.Height, 1080, 360, 2160), Kbit: lim(o.Kbit, 8000, 500, 50000), Speaker: o.Speaker, Wav: o.Wav && o.Speaker}
 }
 
 const (
@@ -45,7 +46,7 @@ const (
 	msgPause  = 5 // PC gesperrt: Aufnahme zeigt nichts Brauchbares
 	msgResume = 6
 	msgInfo   = 7 // Messwerte der Aufnahme
-	msgMP3    = 8
+	msgMP3    = 8 // Ton für Lautsprecher: MP3 oder, wenn gewünscht, PCM (16 Bit, stereo, 48 kHz)
 
 	closeSwitch = 4002 // Seite soll sich sofort neu verbinden
 

@@ -174,8 +174,15 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 			if _, err := io.ReadFull(r, b[:5]); err != nil {
 				return err
 			}
+			mask := int(b[0])
+			if mask&0x80 != 0 { // Maus mit Zusatztasten: ein Byte mehr
+				if _, err := io.ReadFull(r, b[5:6]); err != nil {
+					return err
+				}
+				mask = mask&0x7f | int(b[5]&3)<<7
+			}
 			if !viewOnly {
-				in.Pointer(int(b[0]), int(binary.BigEndian.Uint16(b[1:])), int(binary.BigEndian.Uint16(b[3:])))
+				in.Pointer(mask, int(binary.BigEndian.Uint16(b[1:])), int(binary.BigEndian.Uint16(b[3:])))
 			}
 			s.poke()
 		case 6:
@@ -192,6 +199,22 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 			if _, err := io.CopyN(io.Discard, r, n); err != nil {
 				return err
 			}
+		case 251: // eigene Erweiterung: Taste nach ihrer Lage
+			if _, err := io.ReadFull(r, b[:3]); err != nil {
+				return err
+			}
+			if !viewOnly {
+				in.Scan(binary.BigEndian.Uint16(b[1:]), b[0] != 0)
+			}
+			s.poke()
+		case 252: // eigene Erweiterung: Rad mit feinen Schritten
+			if _, err := io.ReadFull(r, b[:4]); err != nil {
+				return err
+			}
+			if !viewOnly {
+				in.Wheel(int(int16(binary.BigEndian.Uint16(b[0:]))), int(int16(binary.BigEndian.Uint16(b[2:]))))
+			}
+			s.poke()
 		case 250: // eigene Erweiterung: Monitor wechseln
 			if _, err := io.ReadFull(r, b[:1]); err != nil {
 				return err

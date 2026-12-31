@@ -15,7 +15,7 @@ async function pick(width, height, fps, bitrate, soft) {
   throw new Error('Dieser PC kann kein H.264 kodieren.');
 }
 
-async function main({ fps, height: maxH, kbit, audio, speaker, tone }) {
+async function main({ fps, height: maxH, kbit, audio, speaker, wav, tone }) {
   audio = audio || speaker ? 1 : 0;
   const maxW = Math.round(maxH * 16 / 9); const video = { width: { max: maxW }, height: { max: maxH }, frameRate: { max: fps } }; let media;
   const get = (a) => navigator.mediaDevices.getDisplayMedia({ video, audio: a ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false } : false });
@@ -53,7 +53,7 @@ async function main({ fps, height: maxH, kbit, audio, speaker, tone }) {
   });
 
   if (at) {
-    const c = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 }; const pcm = new Pcm(); const N = 960; let sent = 0; if (!speaker) audioCodec = 'opus'; let n = 0; const mp3 = speaker ? new Mp3Encoder(2, 48000, 192) : null; let il = new Int16Array(0); let ir = il;
+    const c = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 }; const pcm = new Pcm(); const N = 960; let sent = 0; if (!speaker) audioCodec = 'opus'; let n = 0; const mp3 = speaker && !wav ? new Mp3Encoder(2, 48000, 192) : null; let il = new Int16Array(0); let ir = il;
     const s16 = (a) => Int16Array.from(a, (x) => Math.max(-32768, Math.min(32767, Math.round(x * 32767)))); const cat = (a, b) => { const o = new Int16Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
     const toMp3 = (d) => { il = cat(il, s16(d.subarray(0, N))); ir = cat(ir, s16(d.subarray(N))); while (il.length >= 1152) { const o = mp3.encodeBuffer(il.subarray(0, 1152), ir.subarray(0, 1152)); il = il.slice(1152); ir = ir.slice(1152); if (o.length) send(MP3, 0, new Uint8Array(o)); } };
     const ae = new AudioEncoder({ error: fail, output: (chunk) => { const d = new Uint8Array(chunk.byteLength); chunk.copyTo(d); send(AUDIO, 1, fragment(n++ * N, N, true, d)); } }); ae.configure(c);
@@ -61,7 +61,7 @@ async function main({ fps, height: maxH, kbit, audio, speaker, tone }) {
     const ctx = new AudioContext({ sampleRate: 48000 }); const dst = ctx.createMediaStreamDestination(); dst.channelCount = 2; ctx.createMediaStreamSource(new MediaStream([at])).connect(dst); await ctx.resume();
     const ar = new MediaStreamTrackProcessor({ track: dst.stream.getAudioTracks()[0] }).readable.getReader();
     (async () => { for (;;) { const { value: a, done } = await ar.read(); if (done) return; const l = new Float32Array(a.numberOfFrames); const r = new Float32Array(a.numberOfFrames); a.copyTo(l, { planeIndex: 0, format: 'f32-planar' }); if (a.numberOfChannels > 1) a.copyTo(r, { planeIndex: 1, format: 'f32-planar' }); else r.set(l); a.close(); pcm.push(l, r); } })().catch((e) => console.log('Ton:', e.message));
-    setInterval(() => { const due = Math.floor((performance.now() - t0) * 48 / N); for (; sent < due && !over; sent++) { if (mp3) { toMp3(pcm.take(N)); continue; } const a = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: N, numberOfChannels: 2, timestamp: Math.round(sent * N / 0.048), data: pcm.take(N) }); ae.encode(a); a.close(); } }, 10);
+    setInterval(() => { const due = Math.floor((performance.now() - t0) * 48 / N); for (; sent < due && !over; sent++) { if (speaker && wav) { const d = pcm.take(N); const o = new Int16Array(N * 2); for (let i = 0; i < N; i++) for (let k = 0; k < 2; k++) o[i * 2 + k] = Math.max(-32768, Math.min(32767, Math.round(d[k * N + i] * 32767))); send(MP3, 0, new Uint8Array(o.buffer)); continue; } if (mp3) { toMp3(pcm.take(N)); continue; } const a = new AudioData({ format: 'f32-planar', sampleRate: 48000, numberOfFrames: N, numberOfChannels: 2, timestamp: Math.round(sent * N / 0.048), data: pcm.take(N) }); ae.encode(a); a.close(); } }, 10);
   }
 
   // Feste Bildrate: Auch bei stehendem Bild geht laufend etwas hinaus, sonst bliebe der Fernseher stehen

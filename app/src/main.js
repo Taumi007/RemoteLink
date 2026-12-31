@@ -125,7 +125,8 @@ H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy }; });
+S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false }; });
+S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
 S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });

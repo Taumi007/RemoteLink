@@ -231,7 +231,7 @@ func (s *Server) castControl(c *frameConn) error {
 				s.cast.stop(t)
 				return c.writeJSON(map[string]any{"ok": false, "error": err.Error()})
 			}
-			res["audio"] = k
+			res["audio"], res["wav"] = k, m.Opts.Wav
 		}
 		return c.writeJSON(res)
 	case "status":
@@ -285,7 +285,7 @@ func (s *Server) http(c net.Conn, br *bufio.Reader, ip string) {
 	case p == "/cast.js":
 		httpReply(c, 200, "text/javascript", castJS)
 	case audio:
-		s.audio(c, strings.TrimSuffix(strings.TrimPrefix(p, "/audio/"), ".mp3"), ip, req.Method == "HEAD")
+		s.audio(c, strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(p, "/audio/"), ".mp3"), ".wav"), ip, req.Method == "HEAD")
 	case key == p || key == "":
 		httpReply(c, 404, "text/plain", nil)
 	case strings.HasSuffix(key, "/ws"):

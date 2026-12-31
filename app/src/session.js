@@ -51,7 +51,7 @@ class Session {
       await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
-      const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on }); }; priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
+      this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input }); }; priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
       c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
       this.pushClip();
     } else if (this.conn.ssh) {

@@ -75,7 +75,7 @@ Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert wer
 - **Google Cast:** Chromecast, Google TV und Fernseher mit eingebautem Google Cast erscheinen von selbst in der Liste, auch ohne Home Assistant. Bild und Ton gehen verschlüsselt und mit knapp einer halben Sekunde Verzögerung direkt zum Gerät (höchstens 1080p mit 30 Bildern pro Sekunde). RemoteLink muss dabei weiterlaufen, auch im Infobereich. Steht das Gerät in einem anderen Netzbereich, trägst du seine IP-Adresse von Hand ein.
 - **Miracast / Samsung Smart View:** Über „Fernseher fehlt in der Liste?“ öffnest du die eingebaute Windows-Funktion. Der PC braucht dafür WLAN.
 - **Link kopieren:** öffnet die Übertragung in einem beliebigen Browser im Netz, auch ohne Home Assistant. Der Link gilt 15 Minuten und nur für das erste Gerät, das ihn öffnet.
-- **Ton auf Sonos:** unter „Ton“ einen Lautsprecher wählen. Lautsprecher im gleichen Netz findet RemoteLink selbst, dazu kommen die aus Home Assistant. Eine Gruppe erscheint als ein Eintrag. Danach läuft weiter, was vorher lief; Musik, die über Spotify Connect oder AirPlay kam, lässt sich nicht fortsetzen. RemoteLink muss dafür bis zum Ende laufen, auch im Infobereich. In der Sonos-App muss unter „Datenschutz & Sicherheit“ UPnP eingeschaltet sein (ist es ab Werk). Der PC ist dabei stumm. Sonos puffert einige Sekunden, für Videos passt der Ton deshalb nicht zum Bild.
+- **Ton auf Sonos:** unter „Ton“ einen Lautsprecher wählen. Lautsprecher im gleichen Netz findet RemoteLink selbst, dazu kommen die aus Home Assistant. Eine Gruppe erscheint als ein Eintrag. Danach läuft weiter, was vorher lief; Musik, die über Spotify Connect oder AirPlay kam, lässt sich nicht fortsetzen. RemoteLink muss dafür bis zum Ende laufen, auch im Infobereich. In der Sonos-App muss unter „Datenschutz & Sicherheit“ UPnP eingeschaltet sein (ist es ab Werk). Der PC ist dabei stumm. Der Ton geht unkomprimiert an den Lautsprecher (rund 1,5 Mbit/s) und kommt dort etwa eine halbe Sekunde später; läuft er über Home Assistant, sind es mehrere Sekunden.
 - Unter dem Fernseher steht, wie viele Bilder pro Sekunde PC und Fernseher schaffen. Kommt einer dauerhaft nicht mit, wird das Bild automatisch auf 720p und dann 540p verkleinert.
 - Einfache Einzelbilder ohne Ton gibt es beim Mini-Server, bei „Alle Monitore“, bei gesperrtem PC und wenn dort niemand angemeldet oder RemoteLink nicht installiert ist (portable Version: nur solange sie läuft).
 
@@ -88,6 +88,8 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 
 ## Bedienung
 - Vollbild: Strg+Alt+Enter. Die Leiste erscheint, wenn die Maus den oberen Rand berührt.
+- Windows vom Mac aus: Die Tastatur wirkt wie eine PC-Tastatur, die direkt am Windows-PC steckt: Strg, Alt, AltGr, Windows-Taste, Entf und F-Tasten gehen 1:1 durch, welches Zeichen entsteht, bestimmt das dort eingestellte Layout. Auf einer Mac-Tastatur ist Cmd die Windows-Taste und Option Alt. Wer lieber mit Cmd+C kopiert, stellt unter „Optionen“ auf „Mac-Tastatur“ um. Kürzel, die macOS selbst abfängt (Cmd+Tab, Cmd+Leertaste, Strg+Pfeile), gibt es unter „Tasten“.
+- Maus: Zusatztasten (Zurück, Vor) und das waagrechte Rad werden durchgereicht.
 - Monitore: links in der Leiste auswählen, „+ Fenster“ öffnet einen weiteren.
 - Dateien: Knopf „Dateien“, oder Dateien aus dem Explorer/Finder auf das Fenster ziehen.
 - „Eintippen“ tippt den Text der Zwischenablage, z. B. für Passwortfelder.

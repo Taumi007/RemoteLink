@@ -53,13 +53,20 @@ async function refresh() {
 }
 // Nach dem ersten Mal antwortet die Liste sofort und erneuert sich im Hintergrund
 async function list(fresh = false) { if (!busy && (fresh || Date.now() - last > 15000)) busy = refresh().catch(() => {}).finally(() => { busy = null; }); if (busy && (fresh || !last)) await busy; return cache; }
+// Ein Lautsprecher, den nur Home Assistant kennt: direkt ansprechen, falls er von hier aus erreichbar ist
+async function at(ip) { const hit = (l) => l.find((g) => g.ips.includes(ip)); if (hit(cache)) return hit(cache); if (!lan(ip)) return null; try { return hit(groups(tag(await soap(ip, 'ZoneGroupTopology', 'GetZoneGroupState'), 'ZoneGroupState'))) || null; } catch { return null; } }
+// Eine WAV-Datei kann höchstens gut sechs Stunden lang sein: vorher neu ansetzen, sofern der Ton noch läuft
+async function renew(ip, url) { const e = before.get(ip); if (!e || e.uri !== uriOf(url) || (await media(ip)).uri !== e.uri || (await mode(ip)) !== 'PLAYING') return; await soap(ip, 'AVTransport', 'Stop').catch(() => {}); await soap(ip, 'AVTransport', 'Play', { Speed: 1 }); }
 const find = (l, id) => l.find((g) => g.id === id || g.members.includes(id));
 
 // Unter welcher Adresse sieht der Lautsprecher diesen PC?
 const ownFor = (ip) => new Promise((res, rej) => { const s = net.connect({ host: ip, port: PORT, family: 4 }); s.setTimeout(4000, () => s.destroy(new Error('timeout'))); s.once('connect', () => { const a = s.localAddress; s.destroy(); res(a); }); s.once('error', () => rej(new Error('Der Lautsprecher antwortet nicht.'))); });
 
-const OURS = /^x-rincon-mp3radio:\/\/[^/]+\/audio\/[\w-]{43}\.mp3$/;
-const meta = (title) => `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="R:0/0/0" parentID="R:0/0" restricted="true"><dc:title>${esc(title)}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc></item></DIDL-Lite>`;
+const OURS = /^(x-rincon-mp3radio|http):\/\/[^/]+\/audio\/[\w-]{43}\.(mp3|wav)$/;
+// WAV läuft als gewöhnliche Datei. Als Internetradio (MP3) würde der Lautsprecher erst mehrere Sekunden sammeln.
+const uriOf = (url) => (url.endsWith('.wav') ? url : url.replace(/^http:/, 'x-rincon-mp3radio:'));
+const metaWav = (title, url) => `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="-1" parentID="-1" restricted="true"><dc:title>${esc(title)}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:audio/wav:*">${esc(url)}</res></item></DIDL-Lite>`;
+const metaMp3 = (title) => `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="R:0/0/0" parentID="R:0/0" restricted="true"><dc:title>${esc(title)}</dc:title><upnp:class>object.item.audioItem.audioBroadcast</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON65031_</desc></item></DIDL-Lite>`;
 const before = new Map(); // Adresse -> { uri, prev }: was gerade von uns läuft und was vorher war
 const media = async (ip) => { const x = await soap(ip, 'AVTransport', 'GetMediaInfo'); return { uri: tag(x, 'CurrentURI'), meta: tag(x, 'CurrentURIMetaData') }; };
 const mode = async (ip) => tag(await soap(ip, 'AVTransport', 'GetTransportInfo'), 'CurrentTransportState');
@@ -73,16 +80,16 @@ async function restore(ip, prev) {
   if (['PLAYING', 'TRANSITIONING'].includes(prev.state)) await soap(ip, 'AVTransport', 'Play', { Speed: 1 });
 }
 async function play(ip, url, title) {
-  const old = before.get(ip); const now = await media(ip); const prev = old && now.uri === old.uri ? old.prev : await snapshot(ip); const e = { uri: url.replace(/^http:/, 'x-rincon-mp3radio:'), prev }; before.set(ip, e);
+  const old = before.get(ip); const now = await media(ip); const prev = old && now.uri === old.uri ? old.prev : await snapshot(ip); const e = { uri: uriOf(url), prev }; before.set(ip, e);
   try {
-    await soap(ip, 'AVTransport', 'SetAVTransportURI', { CurrentURI: e.uri, CurrentURIMetaData: meta(title) }); await soap(ip, 'AVTransport', 'Play', { Speed: 1 });
+    await soap(ip, 'AVTransport', 'SetAVTransportURI', { CurrentURI: e.uri, CurrentURIMetaData: url.endsWith('.wav') ? metaWav(title, url) : metaMp3(title) }); await soap(ip, 'AVTransport', 'Play', { Speed: 1 });
     // Der Lautsprecher holt den Ton selbst ab. Kommt er nicht an den PC heran, bleibt er kurz danach stehen.
     for (let i = 0; i < 16; i++) { await sleep(500); const m = await mode(ip); if (m === 'PLAYING') return; if (m === 'STOPPED' && i > 1) break; } throw new Error('Der Lautsprecher bekommt keinen Ton vom PC. Er muss ihn auf Port 5980 erreichen können.');
   } catch (x) { await stop(ip, url).catch(() => {}); throw x; }
 }
 // Beenden. Hat inzwischen jemand etwas anderes eingeschaltet, bleibt das unberührt.
 async function stop(ip, url) {
-  const e = before.get(ip); if (!e || e.uri !== url.replace(/^http:/, 'x-rincon-mp3radio:')) return; before.delete(ip);
+  const e = before.get(ip); if (!e || e.uri !== uriOf(url)) return; before.delete(ip);
   if ((await media(ip)).uri !== e.uri) return; await soap(ip, 'AVTransport', 'Stop').catch(() => {}); await restore(ip, e.prev);
 }
-module.exports = { list, find, play, stop, ownFor, groups };
+module.exports = { list, find, at, renew, play, stop, ownFor, groups };

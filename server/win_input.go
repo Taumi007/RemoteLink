@@ -24,6 +24,8 @@ var (
 type Input interface {
 	Key(keysym uint32, down bool)
 	Pointer(mask, x, y int)
+	Scan(code uint16, down bool) // Taste nach ihrer Lage, ohne Umweg über Zeichen
+	Wheel(x, y int)              // 120 = eine Raste; rechts und oben positiv
 	ReleaseAll()
 }
 
@@ -52,10 +54,11 @@ type winInput struct {
 	held  map[uint32]uint16 // Keysym -> VK (|0x100 = erweiterte Taste)
 	ctrl  int
 	shift int
+	scans map[uint16]bool
 }
 
 func newInput(c Capturer) Input {
-	in := &winInput{cap: c, q: make(chan func(), 256), held: map[uint32]uint16{}}
+	in := &winInput{cap: c, q: make(chan func(), 256), held: map[uint32]uint16{}, scans: map[uint16]bool{}}
 	go func() {
 		runtime.LockOSThread()
 		for f := range in.q {
@@ -123,6 +126,15 @@ func (in *winInput) pointer(mask, x, y int) {
 		btn(4, 0x8, 0x10)
 	}
 	btn(2, 0x20, 0x40)
+	for i, bit := range []int{128, 256} { // Zurück und Vor
+		if (mask^in.mask)&bit != 0 {
+			f := uint32(0x100)
+			if mask&bit != 0 {
+				f = 0x80
+			}
+			evs = append(evs, mouseEv(mouseIn{Flags: f, Data: uint32(i + 1)}))
+		}
+	}
 	wheel := func(bit int, flag uint32, d int32) {
 		if mask&bit != 0 && in.mask&bit == 0 {
 			evs = append(evs, mouseEv(mouseIn{Flags: flag, Data: uint32(d)}))
@@ -134,6 +146,41 @@ func (in *winInput) pointer(mask, x, y int) {
 	wheel(64, 0x1000, 120)
 	in.mask = mask
 	in.send(evs...)
+}
+
+// Scan drückt eine Taste nach ihrer Lage (Tastencode, 0xE0.. = erweitert). Welches Zeichen daraus wird,
+// entscheidet wie bei einer angesteckten Tastatur das Layout dieses PCs, samt AltGr und toten Tasten.
+func (in *winInput) Scan(code uint16, down bool) { in.q <- func() { in.scan(code, down) } }
+
+func (in *winInput) scan(code uint16, down bool) {
+	if !down && !in.scans[code] {
+		return
+	}
+	k := keyIn{Scan: code & 0xff, Flags: 8}
+	if code>>8 == 0xe0 {
+		k.Flags |= 1
+	}
+	if code == 0xe11d { // Pause hat eine eigene Folge, dafür geht es nur über den Tastennamen
+		k = keyIn{Vk: 0x13, Scan: 0x45}
+	}
+	if down {
+		in.scans[code] = true
+	} else {
+		k.Flags |= 2
+		delete(in.scans, code)
+	}
+	in.send(keyEv(k))
+}
+
+func (in *winInput) Wheel(x, y int) {
+	in.q <- func() {
+		if y != 0 {
+			in.send(mouseEv(mouseIn{Flags: 0x800, Data: uint32(int32(y))}))
+		}
+		if x != 0 {
+			in.send(mouseEv(mouseIn{Flags: 0x1000, Data: uint32(int32(x))}))
+		}
+	}
 }
 
 const ext = 0x100
@@ -282,14 +329,18 @@ func (in *winInput) ReleaseAll() {
 			in.vk(v, false)
 			delete(in.held, ks)
 		}
-		if in.mask&7 != 0 {
+		for c := range in.scans {
+			in.scan(c, false)
+		}
+		if in.mask&(7|128|256) != 0 {
 			var evs []inputEv
 			for _, b := range []struct {
 				bit int
 				f   uint32
-			}{{1, 4}, {4, 0x10}, {2, 0x40}} {
+				d   uint32
+			}{{1, 4, 0}, {4, 0x10, 0}, {2, 0x40, 0}, {128, 0x100, 1}, {256, 0x100, 2}} {
 				if in.mask&b.bit != 0 {
-					evs = append(evs, mouseEv(mouseIn{Flags: b.f}))
+					evs = append(evs, mouseEv(mouseIn{Flags: b.f, Data: b.d}))
 				}
 			}
 			in.send(evs...)

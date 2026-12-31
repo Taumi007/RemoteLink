@@ -2,7 +2,7 @@ import { hookCursor } from './cursor.js';
 import { tvList, soundSelect, linkRow } from './tv.js';
 import RFB from './novnc/core/rfb.js';
 import { $, el, toast, size } from './dom.js';
-import { mapKey, macKeys, charKeysym } from './keymap.js';
+import { mapKey, macKeys, charKeysym, scancode, Wheel } from './keymap.js';
 const { call, on, chanSend, chanClose, pathOf } = window.api;
 let I; let rfb = null; let chan = null; let monitors = []; let monitor = ''; let tries = 0; let retryT; let ended = false; let ready = false;
 const isMac = () => I.conn.type === 'mac'; const opt = (o) => { Object.assign(I.conn, o); return call('options', o).catch((e) => toast(e.message)); };
@@ -36,7 +36,7 @@ function connect() {
   const c = new Chan(); chan = c;
   const creds = I.credentials ? { ...I.credentials } : {};
   const r = new RFB($('#screen'), c, { shared: true, credentials: creds }); rfb = r;
-  r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r);
+  r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r); hookInput(r);
   r.addEventListener('connect', () => { ready = true; tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
   r.addEventListener('credentialsrequired', async () => { const pw = await ask('Passwort', `Passwort für ${I.conn.name || I.conn.host}`, '', true); if (pw === null) { ended = true; window.close(); return; } I.credentials = { ...I.credentials, password: pw.value }; await call('password', pw.value, pw.remember); if (rfb === r) r.sendCredentials(I.credentials); });
   r.addEventListener('securityfailure', (e) => { authFail = e.detail.reason || 'Benutzername oder Passwort ist falsch.'; });
@@ -111,6 +111,24 @@ function hookKeys(r) {
     if (k) r._handleKeyEvent(k, code, down, num, caps);
   };
 }
+// Eigener Server: Tasten nach ihrer Lage, Zusatztasten der Maus und feines Rad an der VNC-Bibliothek vorbei
+const direct = () => I.own && I.input >= 2; const pcKeys = () => direct() && I.platform === 'darwin' && !isMac() && I.pcKeys;
+function hookInput(r) {
+  if (!I.own) return; r._extendedPointerEventSupported = direct(); const cv = r._canvas; const down = new Map(); const wheel = new Wheel(); const ok = () => rfb === r && ready && !r.viewOnly;
+  const key = (sc, on) => { if (ok()) chan.send(new Uint8Array([251, on ? 1 : 0, sc >> 8, sc & 255])); }; const up = (code) => { const sc = down.get(code); if (sc) { down.delete(code); key(sc, false); } }; const allUp = () => { for (const c of [...down.keys()]) up(c); };
+  const own = (e) => { e.preventDefault(); e.stopImmediatePropagation(); }; const isMeta = (c) => /^(Meta|OS)/.test(c);
+  cv.addEventListener('keydown', (e) => {
+    if (!pcKeys()) { allUp(); return; } own(e); if (!ok()) return; const sc = scancode(e.code, e.key, true); if (!sc) return;
+    if (e.code === 'CapsLock') { key(sc, true); key(sc, false); return; }
+    if (e.code === 'Delete' && e.ctrlKey && e.altKey) { call('sas').catch(fail); return; }
+    down.set(e.code, sc); key(sc, true);
+    // Solange Cmd/Windows gedrückt ist, meldet macOS das Loslassen anderer Tasten nicht
+    if (e.metaKey && !isMeta(e.code) && !/^(Shift|Control|Alt)/.test(e.code)) up(e.code);
+  }, true);
+  cv.addEventListener('keyup', (e) => { if (!pcKeys()) return; own(e); if (e.code === 'CapsLock') { const sc = scancode(e.code, e.key, true); key(sc, true); key(sc, false); return; } up(e.code); if (isMeta(e.code)) for (const c of [...down.keys()]) if (!/^(Shift|Control|Alt|Meta|OS)/.test(c)) up(c); }, true);
+  cv.addEventListener('blur', allUp); window.addEventListener('blur', () => { if (rfb === r) allUp(); });
+  cv.addEventListener('wheel', (e) => { if (!direct()) return; own(e); if (!ok()) return; const [x, y] = wheel.add(e.deltaX, e.deltaY, e.deltaMode); if (x || y) { const b = new DataView(new ArrayBuffer(5)); b.setUint8(0, 252); b.setInt16(1, x); b.setInt16(3, y); chan.send(new Uint8Array(b.buffer)); } }, { capture: true, passive: false });
+}
 const press = (...ks) => { if (!rfb) return; for (const k of ks) rfb.sendKey(k, '', true); for (const k of [...ks].reverse()) rfb.sendKey(k, '', false); rfb.focus(); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function typeClip() {
@@ -133,7 +151,7 @@ $('#keys').onclick = () => { const X = { ctrl: 0xffe3, alt: 0xffe9, win: 0xffeb,
   openMenu($('#keys'), isMac() ? [{ t: 'Cmd + Tab (App wechseln)', f: () => press(m.cmd, X.tab) }, { t: 'Cmd + Leertaste (Spotlight)', f: () => press(m.cmd, 0x20) }, { t: 'Cmd + Q (App beenden)', f: () => press(m.cmd, 0x71) }, { t: 'Cmd + Option + Esc (Sofort beenden)', f: () => press(m.cmd, m.option, X.esc) }, { t: 'Ctrl + ↑ (Mission Control)', f: () => press(X.ctrl, 0xff52) }]
     : [{ t: 'Strg + Alt + Entf', f: () => { if (I.own) call('sas').catch(fail); else { rfb?.sendCtrlAltDel(); rfb?.focus(); } } }, { t: 'Windows-Taste', f: () => press(X.win) }, { t: 'Alt + Tab', f: () => press(X.alt, X.tab) }, { t: 'Alt + F4', f: () => press(X.alt, 0xffc1) }, { t: 'Task-Manager (Strg + Umschalt + Esc)', f: () => press(X.ctrl, X.shift, X.esc) }, { t: 'Windows + D (Desktop)', f: () => press(X.win, 0x64) }, { t: 'Windows + L (Sperren)', f: () => press(X.win, 0x6c) }]); };
 $('#more').onclick = () => { const q = I.conn.quality ?? 7; const setQ = (v) => { opt({ quality: v }); if (rfb) rfb.qualityLevel = v; }; const cross = (I.platform === 'darwin') !== isMac(); const cc = I.conn.ctrlCmd ?? cross;
-  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', I.own && I.tv && { t: 'Auf Fernseher zeigen …', f: () => tv().catch(fail) }, { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', cross && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
+  openMenu($('#more'), [{ h: 'Bildqualität' }, { t: 'Beste (LAN)', on: q >= 9, f: () => setQ(9) }, { t: 'Ausgewogen', on: q === 7, f: () => setQ(7) }, { t: 'Sparsam (langsames VPN)', on: q <= 3, f: () => setQ(3) }, '-', I.own && I.tv && { t: 'Auf Fernseher zeigen …', f: () => tv().catch(fail) }, { t: 'Nur zuschauen', on: !!I.conn.viewOnly, f: () => { opt({ viewOnly: !I.conn.viewOnly }); if (rfb) rfb.viewOnly = !!I.conn.viewOnly; } }, { t: 'Zwischenablage teilen', on: I.conn.clipboard !== false, f: () => opt({ clipboard: I.conn.clipboard === false }) }, (cross || isMac()) && '-', direct() && I.platform === 'darwin' && !isMac() && { h: 'Tastatur' }, direct() && I.platform === 'darwin' && !isMac() && { t: 'Wie eine PC-Tastatur (1:1)', on: I.pcKeys, f: () => { I.pcKeys = true; call('pc-keys', true).catch(fail); } }, direct() && I.platform === 'darwin' && !isMac() && { t: 'Mac-Tastatur (Cmd = Strg)', on: !I.pcKeys, f: () => { I.pcKeys = false; call('pc-keys', false).catch(fail); } }, cross && !pcKeys() && { t: I.platform === 'darwin' ? 'Cmd wirkt dort als Strg (Cmd+C kopiert)' : 'Strg wirkt dort als Cmd (Strg+C kopiert)', on: cc, f: () => opt({ ctrlCmd: !cc }) }, isMac() && { t: 'Cmd und Option vertauschen (falls falsch herum)', on: !!I.conn.swapCmd, f: () => opt({ swapCmd: !I.conn.swapCmd }) }]); };
 
 async function tv() {
   const l = $('#tvl'); l.replaceChildren(el('div', { class: 'empty' }, 'Wird geladen …')); $('#tvd').showModal();
@@ -183,7 +201,7 @@ function job(j) {
   b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'nm grow' }, `${j.kind === 'up' ? '↑' : '↓'} ${j.name || 'Vorbereitung …'}`), run ? el('button', { onclick: () => call('cancel-transfer', j.id) }, 'Abbrechen') : j.state === 'fertig' && j.target ? el('button', { onclick: () => call('reveal', j.id) }, 'Anzeigen') : null), run ? el('progress', { max: j.total || 1, value: j.done }) : el('span', { class: j.state === 'fehler' ? 'bad sel' : 'dim' }, j.state === 'fehler' ? j.error : j.state === 'fertig' ? `Fertig, ${size(j.total)}` : 'Abgebrochen'));
   if (!run) { if (j.kind === 'up' && FI.ready && !$('#files').hidden) nav(FI.dir).catch(() => {}); if (j.state === 'fehler') toast(`Übertragung fehlgeschlagen: ${j.error}`); }
 }
-on('session', (ev, d) => { if (ev === 'ask-code') overlay('Bitte am anderen PC erlauben', el('span', {}, 'Dort erscheint eine Frage mit dieser Zahl:', el('b', { class: 'code' }, d), 'Stimmt sie überein, dort auf „Ja“ klicken.'), closeBtn()); else if (ev === 'privacy') drawPrivacy(d); else if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
+on('session', (ev, d) => { if (ev === 'ask-code') overlay('Bitte am anderen PC erlauben', el('span', {}, 'Dort erscheint eine Frage mit dieser Zahl:', el('b', { class: 'code' }, d), 'Stimmt sie überein, dort auf „Ja“ klicken.'), closeBtn()); else if (ev === 'privacy') { I.input = d.input || I.input; if (rfb && I.own) rfb._extendedPointerEventSupported = direct(); drawPrivacy(d); } else if (ev === 'monitors') { if (I.own) setMonitors(d); else useFrac(d); } else if (ev === 'transfer') job(d); else if (ev === 'notice') toast(d, 8000); else if (ev === 'toggle-fullscreen') full().catch(fail); else if (ev === 'clip-to-vnc') { if (ready) rfb?.clipboardPasteFrom(d); } });
 
 I = await call('init'); document.title = I.conn.name || I.conn.host; monitor = I.monitor || ''; $('#scale').value = I.conn.scale || 'fit'; $('#fbtn').hidden = !I.hasFiles; drawPrivacy(I.privacy);
 setMonitors([]); monitor = I.monitor || ''; if (I.own && I.monitors.length) setMonitors(I.monitors); else if (!I.own && (I.conn.regions?.length || I.monitors.length)) { const keep = monitor; const l = I.conn.regions?.length ? I.conn.regions : I.monitors; const w = setInterval(() => { if (ready) { clearInterval(w); setMonitors(frac(l)); if (monitors.some((m) => m.id === keep)) pick(keep); } }, 200); }

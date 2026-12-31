@@ -64,12 +64,13 @@ let guard = 0; let checking = false;
 async function check() {
   if (checking) return; checking = true;
   try {
+    for (const b of boxes.values()) if (Date.now() - b.at > 6 * 3600e3) { b.at = Date.now(); await sonos.renew(b.ip, b.url).catch(() => {}); }
     for (const [id, x] of [...running]) { const b = boxes.get(x.audio); if (!b || x.session) continue; const r = await talk(x.target, { op: 'status', tickets: [x.ticket] }).catch(() => ({})); x.lost = r.stats && r.stats[0] ? 0 : (x.lost || 0) + 1; if (x.lost >= 9 && running.get(id) === x) { running.delete(id); talk(x.target, { op: 'stop', tickets: [x.ticket, x.audio] }).catch(() => {}); await release(x.audio); } }
   } finally { checking = false; }
 }
-async function playBox(box, audio, address, port, title) {
-  const host = LOOP.test(address) ? await sonos.ownFor(box.ip) : address; if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden.'); const url = `http://${host}:${port}/audio/${audio}.mp3`;
-  await sonos.play(box.ip, url, `RemoteLink: ${title || 'PC'}`); boxes.set(audio, { ip: box.ip, url }); if (!guard) guard = setInterval(() => check().catch(() => {}), 5000);
+async function playBox(box, audio, wav, address, port, title) {
+  const host = LOOP.test(address) ? await sonos.ownFor(box.ip) : address; if (nodeNet.isIP(host) !== 4) throw new Error('Der PC ist nur über IPv6 verbunden.'); const url = `http://${host}:${port}/audio/${audio}.${wav ? 'wav' : 'mp3'}`;
+  await sonos.play(box.ip, url, `RemoteLink: ${title || 'PC'}`); boxes.set(audio, { ip: box.ip, url, at: Date.now() }); if (!guard) guard = setInterval(() => check().catch(() => {}), 5000);
 }
 // Selbst gefundene Lautsprecher; was Home Assistant schon meldet, steht nicht doppelt in der Liste
 const ownBoxes = (l, ha, chosen) => l.filter((g) => !g.ips.some((ip) => ha.some((h) => h.ip === ip))).map((g) => ({ id: chosen && g.members.includes(chosen.id) ? chosen.id : g.id, name: g.name, ip: g.ip }));
@@ -126,9 +127,9 @@ async function startDirect(id, args, air = null) {
   if (running.has(id)) await stop(id); failed.delete(id); if (dev.kind === 'ap' && !air) { air = await airConnect(dev, args); if (!air) return { pin: { id, name: dev.name } }; }
   let t; let box = null; let note = '';
   try {
-    if (speaker && features.on('sonos')) { box = sonos.find(await sonos.list(true), speaker.id) || (state().configured ? (await fromHA().catch(() => ({ speakers: [] }))).speakers.find((s) => s.id === speaker.id) : null) || null; if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; }
-    const ask = (b) => begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts: b ? { ...opts, audio: 2, speaker: true } : opts, ...(b ? { speaker: b.ip } : {}) }); t = await ask(box);
-    if (box) try { await playBox(box, t.audio, t.address, port, title); } catch (e) { note = `Der Ton auf „${box.name}“ startet nicht: ${e.message} Er läuft am Fernseher.`; box = null; await talk(target, { op: 'stop', tickets: [...t.tickets, t.audio] }).catch(() => {}); t = await ask(null); }
+    if (speaker && features.on('sonos')) { box = sonos.find(await sonos.list(true), speaker.id); if (!box && state().configured) { const h = (await fromHA().catch(() => ({ speakers: [] }))).speakers.find((s) => s.id === speaker.id); box = h && await sonos.at(h.ip); } if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; }
+    const ask = (b) => begin(target, port, { op: 'start', count: 1, monitor: monitor || '', opts: b ? { ...opts, audio: 2, speaker: true, wav: true } : opts, ...(b ? { speaker: b.ip } : {}) }); t = await ask(box);
+    if (box) try { await playBox(box, t.audio, t.wav, t.address, port, title); } catch (e) { note = `Der Ton auf „${box.name}“ startet nicht: ${e.message} Er läuft am Fernseher.`; box = null; await talk(target, { op: 'stop', tickets: [...t.tickets, t.audio] }).catch(() => {}); t = await ask(null); }
   } catch (e) { if (air) air.close(); throw e; } if (box) opts.audio = 0; let snd = null; const revoke = async () => { if (t.audio) await release(t.audio); await talk(target, { op: 'stop', tickets: t.audio ? [...t.tickets, t.audio] : t.tickets }).catch(() => {}); }; let viewer; let session;
   try {
     viewer = new Viewer(`http://${LOOP.test(t.address) ? '127.0.0.1' : t.address}:${port}/cast/${t.tickets[0]}`, opts.audio !== 0);
@@ -149,7 +150,7 @@ async function start({ displays, monitor, title, target = null }) {
   if (direct.length) { const r = await Promise.all(direct.map((d) => startDirect(d, { monitor, title, target }))); if (!displays.length) return { failed: 0, note: r[0].note, pin: r.map((x) => x.pin).find(Boolean) }; }
   const port = target ? target.port : store.settings().serverPort;
   const { speaker, ...opts } = options(); let box = null; let own = false; let note = '';
-  if (speaker && features.on('sonos')) { box = sonos.find(await sonos.list(true), speaker.id); own = !!box; if (!box) box = (await fromHA()).speakers.find((s) => s.id === speaker.id); if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true }); }
+  if (speaker && features.on('sonos')) { box = sonos.find(await sonos.list(true), speaker.id); own = !!box; if (!box) { box = (await fromHA()).speakers.find((s) => s.id === speaker.id); const z = box && await sonos.at(box.ip); if (z) { box = z; own = true; } } if (!box) note = `Sonos „${speaker.name}“ ist gerade nicht erreichbar. Der Ton läuft am Fernseher.`; else Object.assign(opts, { audio: 2, speaker: true, ...(own ? { wav: true } : {}) }); }
   const t = await begin(target, port, { op: 'start', count: displays.length, monitor: monitor || '', opts, ...(box ? { speaker: box.ip } : {}) });
   const revoke = (l) => talk(target, { op: 'stop', tickets: l }).catch(() => {});
   try {
@@ -160,7 +161,7 @@ async function start({ displays, monitor, title, target = null }) {
     displays.forEach((d, i) => { const x = (r.results || []).find((y) => y.display === d); if (x && x.delivered) { const old = running.get(d); if (old) { const k = keys(old); replaced.push(old.audio); talk(old.target, { op: 'stop', tickets: k }).catch(() => {}); } running.set(d, { target, ticket: t.tickets[i], audio: t.audio }); } else failed.push(t.tickets[i]); });
     if (failed.length) await revoke(failed);
     if (failed.length === displays.length) throw new Error('Der Fernseher ist gerade nicht erreichbar. Ist er eingeschaltet?');
-    if (own) try { await playBox(box, t.audio, t.address, port, title); } catch (e) { note = `Der Ton auf „${box.name}“ startet nicht: ${e.message}`; await revoke([t.audio]); }
+    if (own) try { await playBox(box, t.audio, t.wav, t.address, port, title); } catch (e) { note = `Der Ton auf „${box.name}“ startet nicht: ${e.message}`; await revoke([t.audio]); }
     else if (box && !(r.audio && r.audio.delivered)) { note = `Der Ton auf „${box.name}“ startet nicht${r.audio && r.audio.message ? `: ${r.audio.message}` : '. Unterstützt deine Signage-Version schon Sonos?'}`; if (t.audio) await revoke([t.audio]); }
     for (const a of replaced) await release(a); return { failed: failed.length, note };
   } catch (e) { if (![...running.values()].some((x) => t.tickets.includes(x.ticket))) await revoke(t.audio ? [...t.tickets, t.audio] : t.tickets); throw e; }
