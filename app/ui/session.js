@@ -167,7 +167,7 @@ async function typeClip() {
 }
 // --- Ton des anderen Geräts ---
 let sound = null; let soundT; const canSound = () => I.own || (isMac() && I.conn.ssh);
-const drawSound = () => { const m = I.conn.sound; const b = $('#snd'); b.hidden = !canSound(); const on = !!sound; b.classList.toggle('pri', on); b.textContent = !on ? 'Ton' : m === 'here' && I.own ? 'Ton nur hier' : 'Ton an'; b.title = 'Ton des anderen Geräts hier hören'; };
+const drawSound = () => { const m = I.conn.sound; const b = $('#snd'); b.hidden = !canSound(); const on = !!sound; b.classList.toggle('pri', on); b.classList.toggle('flat', !on); b.textContent = !on ? 'Ton' : m === 'here' && I.own ? 'Ton nur hier' : 'Ton an'; b.title = 'Ton des anderen Geräts hier hören'; };
 function playSound(auto) {
   clearTimeout(soundT); if (sound) sound.stop(); sound = null; const m = I.conn.sound; if (canSound() && ready && (m === 'both' || m === 'here')) {
     const s = new Sound({ open: (id) => call('audio-open', id, { mute: m === 'here', low: (I.conn.quality ?? 7) <= 3, auto }).catch(fail), close: chanClose, note: toast, end: (why) => { if (sound !== s) return; sound = null; drawSound(); if (why === 'lost') soundT = setTimeout(() => playSound(true), 3000); } }); sound = s;

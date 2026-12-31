@@ -58,7 +58,7 @@ func TestWindowsSound(t *testing.T) {
 	}
 	defer p.Process.Kill()
 	time.Sleep(3 * time.Second)
-	for _, mute := range []bool{false, true} {
+	for _, mute := range []bool{false, true, false, true} {
 		o := &audioOut{q: make(chan []byte, 2000)}
 		stop, done := make(chan struct{}), make(chan struct{})
 		go func() { captureAudio(o, mute, stop); close(done) }()
@@ -91,6 +91,19 @@ func TestWindowsSound(t *testing.T) {
 				cross++
 			}
 		}
+		type gap struct{ at, n int }
+		var gaps []gap
+		for i, z := 0, 0; i <= len(v); i++ {
+			if i < len(v) && math.Abs(v[i]) < 40 {
+				z++
+				continue
+			}
+			if z > 48 {
+				gaps = append(gaps, gap{(i - z) / 48, z / 48})
+			}
+			z = 0
+		}
+		t.Logf("Lücken (Beginn, Länge in ms): %v", gaps)
 		hz := float64(cross) / math.Max(1, float64(len(v))) * float64(o.rate)
 		t.Logf("stumm %v: %d Werte, Spitze %.0f, %.1f Hz", mute, len(v), peak, hz)
 		if len(v) < o.rate || peak < 3000 || math.Abs(hz-440) > 5 {
