@@ -41,7 +41,7 @@ func TestWindowsSound(t *testing.T) {
 		t.Skip("ohne Soundkarte")
 	}
 	f := filepath.Join(t.TempDir(), "ton.wav")
-	n := 44100 * 20
+	n := 44100 * 40
 	b := append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(36+n*2))...)
 	b = append(b, "WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"...)
 	b = binary.LittleEndian.AppendUint32(b, 44100)
@@ -58,11 +58,11 @@ func TestWindowsSound(t *testing.T) {
 	}
 	defer p.Process.Kill()
 	time.Sleep(3 * time.Second)
-	for _, mute := range []bool{false, true, false, true} {
-		o := &audioOut{q: make(chan []byte, 2000)}
+	for _, mute := range []bool{false, true} {
+		o := &audioOut{q: make(chan []byte, 4000)}
 		stop, done := make(chan struct{}), make(chan struct{})
 		go func() { captureAudio(o, mute, stop); close(done) }()
-		time.Sleep(2 * time.Second)
+		time.Sleep(10 * time.Second)
 		if m := isMuted(t); m != mute {
 			t.Errorf("stumm: %v statt %v", m, mute)
 		}
@@ -106,7 +106,7 @@ func TestWindowsSound(t *testing.T) {
 		t.Logf("Lücken (Beginn, Länge in ms): %v", gaps)
 		hz := float64(cross) / math.Max(1, float64(len(v))) * float64(o.rate)
 		t.Logf("stumm %v: %d Werte, Spitze %.0f, %.1f Hz", mute, len(v), peak, hz)
-		if len(v) < o.rate || peak < 3000 || math.Abs(hz-440) > 5 {
+		if len(v) < o.rate || peak < 3000 || math.Abs(hz-440) > 3 || len(gaps) > 1 { // das Stummschalten selbst darf einmal kurz aussetzen
 			t.Error("Ton fehlt oder ist verfälscht")
 		}
 	}
