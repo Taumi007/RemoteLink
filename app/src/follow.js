@@ -3,7 +3,7 @@
 // Erkannt wird er am Salz seines Servers (zufällig je Einrichtung). Das kann jeder mitlesen, deshalb gilt
 // eine neue Adresse erst, wenn sich der PC dort mit dem gespeicherten Passwort auch ausgewiesen hat.
 const nodeNet = require('net'); const A = require('./link'); const net = require('./net'); const store = require('./store');
-const LOST = ['ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EHOSTDOWN', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'closed', 'protocol', 'auth'];
+const LOST = ['ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH', 'EHOSTDOWN', 'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EAI_NODATA', 'closed', 'protocol', 'auth', 'key'];
 const lost = (e) => !!e && LOST.includes(e.code);
 const wrong = new Set(); // schon mit dem Passwort geprüft und abgelehnt; nicht wiederholen, sonst sperrt der Server
 
@@ -16,7 +16,7 @@ async function locate(c, cred, found) {
     if (c.pcid) { const h = await A.peek(d.host, d.port).catch(() => null); if (!h || h.salt !== c.pcid) return null; } else if (!secret || String(c.name || '').toLowerCase() !== d.name.toLowerCase()) return null;
     if (!secret) return { d, proven: false };
     const k = `${c.id}|${d.host}|${d.port}|${cred.token ? cred.token.sid : cred.password}`; if (wrong.has(k)) return null;
-    try { const r = await A.open({ host: d.host, port: d.port, ...cred }, 'test', {}, 6000); r.sock.destroy(); return { d, proven: true }; } catch (e) { if (['auth', 'session', 'mitm'].includes(e.code)) wrong.add(k); return null; }
+    try { const r = await A.open({ host: d.host, port: d.port, fp: c.fp, ...cred }, 'test', {}, 6000); r.sock.destroy(); return { d, proven: true }; } catch (e) { if (['auth', 'session', 'mitm', 'key'].includes(e.code)) wrong.add(k); return null; }
   }));
   const hit = hits.find(Boolean); if (!hit) return null; return { host: hit.d.host, port: hit.d.port, proven: hit.proven };
 }
@@ -29,7 +29,7 @@ async function refresh(found) {
   for (const v of store.list()) {
     const c = store.get(v.id); if (!c || c.type !== 'windows' || !nodeNet.isIP(c.host) || found.some((d) => d.host === c.host && d.port === net.portOf(c))) continue;
     const password = store.password(c.id); if (!password) continue; const at = await locate(c, { password }, found); if (!at || !at.proven) continue;
-    if (await A.open({ host: c.host, port: net.portOf(c), password }, 'test', {}, 2500).then((r) => { r.sock.destroy(); return true; }, () => false)) continue; // alte Adresse geht noch
+    if (await A.open({ host: c.host, port: net.portOf(c), password, fp: c.fp }, 'test', {}, 2500).then((r) => { r.sock.destroy(); return true; }, () => false)) continue; // alte Adresse geht noch
     if (remember(c, at)) moved.push({ name: c.name || at.host, host: at.host });
   }
   return moved;

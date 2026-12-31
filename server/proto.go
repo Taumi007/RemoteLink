@@ -22,6 +22,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -48,6 +49,10 @@ type Config struct {
 	AllowAsk bool   `json:"allowAsk"` // Fernseher ohne Ticket: am PC nachfragen
 	// Fernsteuern ohne Passwort: am PC nachfragen
 	AllowSession bool `json:"allowSession"`
+	// Anmeldungen aufschreiben und am Bildschirm melden
+	Notify bool `json:"notify"`
+	Strong bool `json:"strong"` // Passwort erfüllt die heutige Mindestlänge
+	path   string
 }
 
 func deriveKey(pw string, salt []byte) []byte {
@@ -63,7 +68,7 @@ func loadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{}
+	c := &Config{path: path}
 	if err := json.Unmarshal(b, c); err != nil {
 		return nil, err
 	}
@@ -172,12 +177,14 @@ func (c *frameConn) writeJSON(v any) error {
 // ---- Schutz vor Passwort-Raten ----
 
 type guard struct {
-	mu sync.Mutex
-	m  map[string]*guardEntry
+	mu     sync.Mutex
+	strict bool // Sperre wächst mit jedem weiteren Fehlversuch
+	m      map[string]*guardEntry
 }
 type guardEntry struct {
 	fails int
 	until time.Time
+	last  time.Time
 }
 
 func (g *guard) blocked(ip string) time.Duration {
@@ -188,12 +195,14 @@ func (g *guard) blocked(ip string) time.Duration {
 	}
 	return 0
 }
-func (g *guard) result(ip string, ok bool) {
+
+// result liefert die Zahl der Fehlversuche in Folge.
+func (g *guard) result(ip string, ok bool) int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if ok {
 		delete(g.m, ip)
-		return
+		return 0
 	}
 	if len(g.m) > 10000 {
 		g.m = map[string]*guardEntry{}
@@ -203,10 +212,22 @@ func (g *guard) result(ip string, ok bool) {
 		e = &guardEntry{}
 		g.m[ip] = e
 	}
+	if time.Since(e.last) > time.Hour {
+		e.fails = 0
+	}
+	e.last = time.Now()
 	e.fails++
 	if e.fails >= 5 {
-		e.until = time.Now().Add(30 * time.Second)
+		d := 30 * time.Second
+		for i := 5; g.strict && i < e.fails && d < 15*time.Minute; i++ {
+			d *= 2
+		}
+		if d > 15*time.Minute {
+			d = 15 * time.Minute
+		}
+		e.until = time.Now().Add(d)
 	}
+	return e.fails
 }
 
 // Nur Adressen aus LAN/VPN zulassen, nie aus dem offenen Internet.
@@ -228,17 +249,28 @@ type Server struct {
 	guard  guard
 	cast   *castHub
 	grants grants
-	active atomic.Int32  // laufende Fernsteuerungen und Fernseher
-	next   atomic.Value  // Mini-Server: Version, die eingebaut werden soll
-	preAu  chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
+	active atomic.Int32 // laufende Fernsteuerungen und Fernseher
+	fixed  bool         // Schlüssel des Servers bleibt über Neustarts gleich
+	pwKey  atomic.Value // []byte, aus dem Passwort abgeleitet
+	pwMu   sync.Mutex
+	strong atomic.Bool
+	book   *loginBook
+	connMu sync.Mutex
+	conns  map[net.Conn]string // mit dem Passwort angemeldet
+	next   atomic.Value        // Mini-Server: Version, die eingebaut werden soll
+	preAu  chan struct{}       // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
 }
 
 func serve(cfg *Config) error {
-	cert, fp, err := makeCert()
+	dir := filepath.Dir(cfg.path)
+	cert, fp, fixed, err := serverCert(dir)
 	if err != nil {
 		return err
 	}
-	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, cast: newCastHub(), grants: grants{m: map[string]*grant{}}, preAu: make(chan struct{}, 64)}
+	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, cast: newCastHub(), grants: grants{m: map[string]*grant{}}, preAu: make(chan struct{}, 64), fixed: fixed, book: newBook(cfg.Notify, dir), conns: map[net.Conn]string{}}
+	s.guard.strict = cfg.Notify
+	s.pwKey.Store(cfg.Key)
+	s.strong.Store(cfg.Strong)
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		return err
@@ -338,7 +370,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	// Programme auf diesem PC dürfen den eigenen Bildschirm auf einen Fernseher schicken. Webseiten im
 	// Browser kommen hier nicht hin, weil sie dieses Protokoll nicht sprechen können.
-	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" || h.Type == "invite" {
+	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" || h.Type == "invite" || h.Type == "logins" {
 		if !ip.IsLoopback() {
 			return
 		}
@@ -348,6 +380,9 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			if err := s.inviteControl(c, &h); err != nil {
 				log.Printf("Einladung: %v", err)
 			}
+			return
+		case "logins":
+			c.writeJSON(map[string]any{"ok": true, "list": s.book.entries()})
 			return
 		case "cast-source":
 			release()
@@ -386,7 +421,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			c.writeJSON(res)
 			return
 		}
-		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors(), "viewOnly": s.cfg.ViewOnly, "allowAsk": s.cfg.AllowAsk, "allowSession": s.cfg.AllowSession}) == nil {
+		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors(), "viewOnly": s.cfg.ViewOnly, "allowAsk": s.cfg.AllowAsk, "allowSession": s.cfg.AllowSession, "notify": s.cfg.Notify, "strong": s.strong.Load()}) == nil {
 			s.castControl(c)
 		}
 		return
@@ -409,7 +444,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		c.writeJSON(map[string]any{"ok": false, "error": "blocked", "wait": int(d.Seconds()) + 1})
 		return
 	}
-	key := s.cfg.Key
+	key := s.key()
 	if h.SID != "" {
 		if key = s.grants.key(h.SID, host); key == nil {
 			c.writeJSON(map[string]any{"ok": false, "error": "session"})
@@ -417,7 +452,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		}
 	}
 	if len(h.Cnonce) != 32 || !hmac.Equal(h.Proof, mac(key, "client", h.Type, nonce, h.Cnonce, s.fp)) {
-		s.guard.result(host, false)
+		s.book.wrong(host, s.guard.result(host, false))
 		log.Printf("falsches Passwort von %s", host)
 		time.Sleep(300 * time.Millisecond)
 		c.writeJSON(map[string]any{"ok": false, "error": "auth"})
@@ -436,19 +471,35 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
 	log.Printf("verbunden: %s (%s)", host, h.Type)
 	s.active.Add(1)
 	defer s.active.Add(-1)
+	if h.SID == "" {
+		s.connMu.Lock()
+		s.conns[raw] = host
+		s.connMu.Unlock()
+		defer func() {
+			s.connMu.Lock()
+			delete(s.conns, raw)
+			s.connMu.Unlock()
+		}()
+		if !hmac.Equal(key, s.key()) { // Passwort wurde in diesem Augenblick geändert
+			return
+		}
+	}
+	if h.Type != "test" {
+		defer s.book.enter(host, h.Name)()
+	}
 	var err error
 	switch h.Type {
 	case "screen":
 		err = serveScreen(c, h.Monitor, viewOnly, false)
 	case "control":
-		err = s.serveControl(c, viewOnly)
+		err = s.serveControl(c, viewOnly, h.SID == "", host)
 	case "audio":
 		if t, ok := raw.(*net.TCPConn); ok { // Ton darf sich unterwegs nicht anstauen
 			t.SetWriteBuffer(16 << 10)
@@ -471,7 +522,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 
 // ---- Steuerkanal ----
 
-func (s *Server) serveControl(c *frameConn, viewOnly bool) error {
+func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host string) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	if !viewOnly {
@@ -514,6 +565,7 @@ func (s *Server) serveControl(c *frameConn, viewOnly bool) error {
 	for {
 		var m struct {
 			Op   string `json:"op"`
+			Key  []byte `json:"key"`
 			Text string `json:"text"`
 			On   bool   `json:"on"`
 		}
@@ -530,6 +582,16 @@ func (s *Server) serveControl(c *frameConn, viewOnly bool) error {
 			if err := sendSAS(); err != nil {
 				c.writeJSON(map[string]any{"ev": "error", "text": err.Error()})
 			}
+		case "password":
+			r := map[string]any{"ev": "password", "ok": true}
+			err := errors.New("Das geht nur nach Anmeldung mit dem Passwort.")
+			if byPassword {
+				err = s.changePassword(m.Key, host)
+			}
+			if err != nil {
+				r = map[string]any{"ev": "password", "ok": false, "text": err.Error()}
+			}
+			c.writeJSON(r)
 		case "update": // Mini-Server: Die App hat gemerkt, dass er veraltet ist
 			go func() {
 				if err := s.checkMini(); err != nil {

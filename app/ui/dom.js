@@ -7,3 +7,7 @@ export function el(tag, props = {}, ...kids) {
 }
 let t; export function toast(msg, ms = 5000) { let b = $('#toast'); if (!b) { b = el('div', { id: 'toast', role: 'status' }); document.body.append(b); } b.textContent = msg; b.hidden = false; clearTimeout(t); t = setTimeout(() => { b.hidden = true; }, ms); }
 export const size = (n) => { if (n < 1000) return `${n} B`; const u = ['kB', 'MB', 'GB', 'TB']; let i = -1; do { n /= 1000; i++; } while (n >= 1000 && i < 3); return `${n.toLocaleString('de-AT', { maximumFractionDigits: n < 10 ? 1 : 0 })} ${u[i]}`; };
+// Eingabetaste bestätigt: Der Browser nähme sonst den ersten Knopf, und das ist hier „Abbrechen“
+document.addEventListener('keydown', (e) => {
+  const f = e.key === 'Enter' && !e.isComposing && e.target.matches?.('dialog input:not([type=checkbox], [type=radio])') && e.target.form; const b = f && f.querySelector('button.pri'); if (!b || b.disabled) return; e.preventDefault(); f.requestSubmit(b);
+});

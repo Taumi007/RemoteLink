@@ -7,22 +7,28 @@ const norm = (t) => t.replace(/\r\n/g, '\n');
 // Eine Sitzung = ein Zielgerät; mehrere Fenster (Monitore) teilen sie sich.
 class Session {
   constructor(conn, password, onEnd, ask = false, token = null) {
-    this.ask = ask; this.token = token; this.privacy = { can: false, on: false };
+    this.ask = ask; this.token = token; this.next = store.next(conn.id); this.privacy = { can: false, on: false };
     this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
     this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
   }
   get own() { return this.conn.type === 'windows'; }
-  target() { return { host: this.at ? this.at.host : this.conn.host, port: this.at ? this.at.port : net.portOf(this.conn), password: this.password, token: this.token }; }
+  target() { return { host: this.at ? this.at.host : this.conn.host, port: this.at ? this.at.port : net.portOf(this.conn), password: this.password, token: this.token, fp: this.trust ? '' : this.conn.fp }; }
   // Ohne Passwort: einmal am anderen PC nachfragen, danach gilt die Erlaubnis für alle Kanäle
   async auth() {
     if (!this.ask || this.token) return;
     if (!this.asking) this.asking = this.reach(() => A.askSession(this.target(), require('os').hostname(), (c) => this.emit('ask-code', c), (s) => { this.askSock = s; })).then((t) => { this.token = t; }).finally(() => { this.asking = null; this.askSock = null; });
     await this.asking;
   }
+  // Schlüssel des Servers merken, sobald er sich mit dem Passwort ausgewiesen hat
+  learn(info) { if (this.conn.fp && !this.trust) return; this.trust = false; if ((this.conn.fp || '') === info.fp) return; this.conn.fp = info.fp; store.patch(this.conn.id, { fp: info.fp }); }
   opened(p) { return p.catch((e) => { if (e.code === 'session') this.token = null; throw e; }); }
   // Verbinden; antwortet dort niemand (mehr), den PC unter einer neuen Adresse suchen und einmal wiederholen
   async reach(fn) {
-    try { return await this.opened(fn()); } catch (e) { if (this.closing || !follow.lost(e) || !await this.moved()) throw e; return this.opened(fn()); }
+    try { return await this.opened(fn()); } catch (e) {
+      if (e.code === 'auth' && this.next && !this.token) { // Beim Ändern brach die Verbindung ab: Der PC kennt schon das neue
+        const old = this.password; this.password = this.next; this.next = ''; try { const r = await this.opened(fn()); this.adopt(this.password); return r; } catch (e2) { if (e2.code === 'auth') { this.password = old; throw e; } this.next = this.password; this.password = old; throw e2; }
+      }
+      if (this.closing || !follow.lost(e) || !await this.moved()) throw e; return this.opened(fn()); }
   }
   moved() {
     if (!this.moving) this.moving = (async () => {
@@ -30,6 +36,14 @@ class Session {
       this.at = at; if (at.proven) this.keep(); this.emit('notice', `Der PC hat jetzt die Adresse ${at.host}.`); return true;
     })().catch(() => false).finally(() => { this.moving = null; });
     return this.moving;
+  }
+  adopt(pw) { this.password = pw; this.next = ''; if (store.get(this.conn.id)) store.put({ id: this.conn.id, password: pw }); }
+  // Passwort des anderen PCs ändern. Vorher merken, falls die Verbindung mitten drin abreißt.
+  async changePassword(pw) {
+    const c = this.ctl; if (!c || c.sock.destroyed || !c.info.setpw) throw new Error('Das geht nur mit einem Windows-PC ab RemoteLink 1.10, angemeldet mit dem Passwort.'); if (typeof pw !== 'string' || [...pw].length < 14) throw new Error('Das Passwort muss mindestens 14 Zeichen haben.');
+    const key = await A.deriveKey(pw, Buffer.from(c.info.salt, 'base64')); this.next = pw; store.setNext(this.conn.id, pw);
+    const r = await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('Der andere PC hat nicht geantwortet. Beim nächsten Verbinden probiert RemoteLink beide Passwörter.')), 10000); const done = (m) => { clearTimeout(t); res(m); }; c.once('password', done); c.once('close', () => { clearTimeout(t); rej(new Error('Die Verbindung ist abgerissen. Beim nächsten Verbinden probiert RemoteLink beide Passwörter.')); }); c.send({ op: 'password', key: key.toString('base64') }); });
+    if (!r.ok) { this.next = ''; store.setNext(this.conn.id, ''); throw new Error(r.text); } this.adopt(pw); this.weak = false;
   }
   keep() { if (this.at && follow.remember(this.conn, this.at) && this.onMoved) this.onMoved(); }
   emit(ev, d) { for (const w of this.windows) if (!w.isDestroyed()) w.webContents.send('session', ev, d); }
@@ -48,11 +62,11 @@ class Session {
     if (this.closing) return;
     if (this.own) {
       if (this.ctl && !this.ctl.sock.destroyed) return;
-      await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
+      await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.learn(c.info); this.lastClip = null;
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
       if (c.info.mini && !c.info.viewOnly && newer(require('electron').app.getVersion(), c.info.version)) c.send({ op: 'update' }); // Mini-Server zieht nach dem Trennen nach
-      this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input }); }; priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
+      this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input }); }; this.emit('setpw', { can: !!c.info.setpw, store: store.canEncrypt(), weak: !!c.info.setpw && [...(this.password || '')].length < 14 && !((this.conn.pwLater || 0) > Date.now()) }); priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
       c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
       this.pushClip();
     } else if (this.conn.ssh) {
@@ -79,13 +93,21 @@ class Session {
     const c = { win }; this.chans.set(id, c);
     try {
       let s;
-      if (this.own) { await this.auth(); if (dead()) return; const r = await this.reach(() => A.open(this.target(), 'screen', { monitor: monitor || '' })); s = r.f.release(); } else s = await net.tcp(this.conn.host, net.portOf(this.conn), 10000);
+      if (this.own) { await this.auth(); if (dead()) return; const r = await this.reach(() => A.open(this.target(), 'screen', { monitor: monitor || '' })); this.learn(r.info); s = r.f.release(); } else s = await this.vnc();
       if (this.chans.get(id) !== c || dead()) { s.destroy(); return; }
       c.sock = s; send('open');
       s.on('data', (d) => { if (!dead()) send('data', d); }); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); });
       s.resume();
       this.side().catch((e) => { if (!this.own) this.emit('notice', `Dateien/Zwischenablage: ${e.message}`); });
-    } catch (e) { this.chans.delete(id); send('fail', { code: e.code, message: net.explain(e, this.conn) }); }
+    } catch (e) { this.chans.delete(id); send('fail', { code: e.code, auth: !!e.auth, message: net.explain(e, this.conn) }); }
+  }
+  // Beim Mac läuft auch das VNC durch SSH: Apples Bildschirmfreigabe schützt sonst nur die Anmeldung
+  async vnc() {
+    const port = net.portOf(this.conn); if (this.conn.type !== 'mac' || !this.conn.ssh || this.plain) return net.tcp(this.conn.host, port, 10000);
+    try { await this.side(); return await this.ssh.forward(port); } catch (e) {
+      (await net.tcp(this.conn.host, port, 5000)).destroy(); // Mac gar nicht erreichbar: das ist dann der Fehler
+      throw Object.assign(new Error(e.message), { code: 'ssh', auth: !!e.auth });
+    }
   }
   closeChan(id) { const c = this.chans.get(id); if (!c) return; this.chans.delete(id); if (c.sock) c.sock.destroy(); }
 

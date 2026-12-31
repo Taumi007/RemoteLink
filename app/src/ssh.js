@@ -8,7 +8,7 @@ const sshError = (e, host) => {
   if (e.level === 'client-authentication') m = 'SSH-Anmeldung abgelehnt: Benutzer oder Passwort stimmt nicht. Beim Mac den Kurznamen verwenden (Name des Benutzerordners).';
   else if (e.code === 'ECONNREFUSED') m = `Auf ${host} ist SSH nicht eingeschaltet. Mac: Systemeinstellungen → Allgemein → Teilen → „Entfernte Anmeldung“.`;
   else if (e.level === 'client-timeout' || e.code === 'ETIMEDOUT') m = `Keine SSH-Antwort von ${host}.`;
-  return Object.assign(new Error(m), { friendly: true });
+  return Object.assign(new Error(m), { friendly: true, auth: e.level === 'client-authentication' });
 };
 const sftpError = (e) => new Error(e.code === 2 ? 'Nicht gefunden.' : e.code === 3 ? 'Zugriff verweigert.' : e.code === 4 ? `Vorgang fehlgeschlagen (${e.message}).` : e.message);
 const P = (fn) => new Promise((res, rej) => fn((e, r) => (e ? rej(sftpError(e)) : res(r))));
@@ -92,6 +92,8 @@ class Ssh {
       ch.end(input); return undefined;
     }));
   }
+  // Verbindung zu einem Dienst auf dem Gerät selbst, durch SSH verschlüsselt
+  forward(port) { return new Promise((res, rej) => { this.c.forwardOut('127.0.0.1', 0, '127.0.0.1', port, (e, ch) => (e ? rej(new Error(e.reason === 1 ? 'SSH ist dort eingeschaltet, erlaubt aber keine Weiterleitung.' : 'Die Bildschirmfreigabe ist über SSH nicht erreichbar.')) : res(ch))); }); }
   // Bildschirmvideo: Dateisocket der App RemoteLink am Mac, nur für denselben Benutzer erreichbar
   local(p) { return new Promise((res, rej) => { this.c.openssh_forwardOutStreamLocal(p, (e, ch) => (e ? rej(e) : res(ch))); }); }
   // --- Mac: Zwischenablage mit vollem Unicode ---

@@ -24,7 +24,7 @@ const enc = (s) => (s && canEncrypt() ? safeStorage.encryptString(s).toString('b
 const dec = (s) => { try { return s ? safeStorage.decryptString(Buffer.from(s, 'base64')) : ''; } catch { return ''; } };
 
 // Passwörter verlassen den Hauptprozess nie in Richtung Oberfläche.
-const view = (c) => { const { pw, ...r } = c; return { ...r, hasPassword: !!pw }; };
+const view = (c) => { const { pw, pwNext, ...r } = c; return { ...r, hasPassword: !!pw }; };
 module.exports = {
   canEncrypt,
   settings: () => load().settings,
@@ -38,10 +38,14 @@ module.exports = {
     const d = load(); const { password, hasPassword, ...rest } = c;
     const old = d.connections.find((x) => x.id === c.id);
     const n = { ...old, ...rest, id: c.id || crypto.randomUUID() };
-    if (password !== undefined) n.pw = enc(password);
-    if (old) Object.assign(old, n); else d.connections.push(n);
+    if (password !== undefined) { n.pw = enc(password); delete n.pwNext; }
+    if (old && (n.host !== old.host || (n.port || '') !== (old.port || '') || n.type !== old.type)) n.fp = ''; // anderes Gerät eingetragen
+    if (old) { if (!('pwNext' in n)) delete old.pwNext; Object.assign(old, n); } else d.connections.push(n);
     save(); return view(n);
   },
+  // Neues Passwort, das der andere PC vielleicht schon übernommen hat
+  next: (id) => { const c = load().connections.find((x) => x.id === id); return c ? dec(c.pwNext) : ''; },
+  setNext(id, v) { const c = load().connections.find((x) => x.id === id); if (c) { c.pwNext = enc(v); save(); } },
   patch(id, p) { const c = load().connections.find((x) => x.id === id); if (c) { Object.assign(c, p); save(); } },
   remove(id) { const d = load(); d.connections = d.connections.filter((c) => c.id !== id); save(); },
   hostKey: (h) => load().hostKeys[h],

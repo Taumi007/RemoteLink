@@ -59,7 +59,7 @@ async function diagnose(c, password, sshTest) {
   } catch (e) { add('Name im Netzwerk finden', false, explain(e, c)); return steps; }
   try { (await tcp(c.host, portOf(c))).destroy(); add(`Gerät erreichbar (Port ${portOf(c)})`, true); } catch (e) { add('Gerät erreichen', false, explain(e, c)); return steps; }
   if (c.type === 'windows') {
-    try { const t = await A.open({ host: c.host, port: portOf(c), password }, 'test'); t.sock.destroy(); add('Passwort stimmt, Verbindung verschlüsselt', true); add(`${t.info.monitors.length} Monitor(e) gefunden`, true); } catch (e) { add('Anmeldung', false, explain(e, c)); }
+    try { const t = await A.open({ host: c.host, port: portOf(c), password, fp: c.fp }, 'test'); t.sock.destroy(); add('Passwort stimmt, Verbindung verschlüsselt', true); add(`${t.info.monitors.length} Monitor(e) gefunden`, true); } catch (e) { add('Anmeldung', false, explain(e, c)); }
     return steps;
   }
   try {
@@ -70,7 +70,7 @@ async function diagnose(c, password, sshTest) {
     else add('Anmeldeart wird unterstützt', true);
   } catch (e) { add('VNC-Server', false, explain(e, c)); return steps; }
   if (c.ssh && sshTest) {
-    try { await sshTest(); add('Dateien und Zwischenablage (SSH) bereit', true); } catch (e) { add('Dateien und Zwischenablage (SSH)', false, e.message); }
+    try { await sshTest(); add(c.type === 'mac' ? 'SSH bereit: Bild und Tastatur verschlüsselt, Dateien und Zwischenablage' : 'Dateien und Zwischenablage (SSH) bereit', true); } catch (e) { add('Dateien und Zwischenablage (SSH)', false, e.message); }
   }
   return steps;
 }

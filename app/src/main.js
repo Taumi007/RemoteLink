@@ -111,7 +111,7 @@ H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length
 H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (['auto', 'notify', 'off'].includes(p.updates)) store.setSettings({ updates: p.updates });
   for (const k of ['autostart', 'stay']) if (typeof p[k] === 'boolean') store.setSettings({ [k]: p[k] }); if ('autostart' in p) { applyAutostart(); features.remember(); } if ('stay' in p) startTray(); return view(); });
 H('features', (p) => { features.set(p); if (features.on('tray')) startTray(); else tray.stop(); applyAutostart(); return view(); });
-H('share-status', share.status); H('share-install', share.install); H('share-configure', share.configure); H('share-update', share.update);
+H('share-logins', share.logins); H('share-status', share.status); H('share-install', share.install); H('share-configure', share.configure); H('share-update', share.update);
 H('share-uninstall', async () => { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Freigabe von diesem PC entfernen?', detail: 'Danach kann niemand mehr auf diesen PC zugreifen, bis du sie wieder einrichtest.', buttons: ['Entfernen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true }); if (r.response === 0) await share.uninstall(); });
 H('update-state', () => updater.get()); H('update-check', () => updater.check()); H('update-install', () => updater.install());
 H('update-restart', async () => {
@@ -128,6 +128,7 @@ H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExte
 H('copy', (t) => clipboard.writeText(String(t)));
 
 S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
+S('trust-key', ({ session: s }) => { s.trust = true; }); S('plain-vnc', ({ session: s }) => { s.plain = true; }); S('new-password', ({ session: s }, pw) => s.changePassword(pw)); S('copy-text', (_, t) => clipboard.writeText(String(t))); S('password-later', ({ session: s }) => { const t = Date.now() + 7 * 864e5; s.conn.pwLater = t; store.patch(s.conn.id, { pwLater: t }); });
 S('pc-swap', (_, on) => { store.setSettings({ pcSwap: !!on }); });
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });

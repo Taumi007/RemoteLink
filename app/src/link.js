@@ -76,7 +76,8 @@ class Framed {
   }
 }
 
-async function open({ host, port, password, token }, type, extra = {}, timeout = 10000) {
+// fp: gemerkter Schlüssel des Servers. Weist er sich anders aus, geht nichts vom Passwort hinaus.
+async function open({ host, port, password, token, fp: known }, type, extra = {}, timeout = 10000) {
   const sock = tls.connect({ host, port: port || DEFAULT_PORT, rejectUnauthorized: false, minVersion: 'TLSv1.3', autoSelectFamily: true });
   sock.setNoDelay(true); sock.setKeepAlive(true, 15000);
   const f = new Framed(sock);
@@ -87,10 +88,11 @@ async function open({ host, port, password, token }, type, extra = {}, timeout =
     const hello = await f.json(64 << 10);
     if (hello.app !== 'remotelink' || hello.v !== 1) throw new RemoteError('protocol', 'Dort läuft kein RemoteLink-Server.');
     const fp = crypto.createHash('sha256').update(sock.getPeerX509Certificate().raw).digest();
+    if (known && known !== fp.toString('base64')) throw new RemoteError('key', 'Der PC weist sich anders aus als bisher.');
     const nonce = Buffer.from(hello.nonce, 'base64');
     const cnonce = crypto.randomBytes(32);
     const key = token ? token.key : await deriveKey(password || '', Buffer.from(hello.salt, 'base64'));
-    f.writeJSON({ type, cnonce: cnonce.toString('base64'), proof: proof(key, 'client', type, nonce, cnonce, fp).toString('base64'), ...(token ? { sid: token.sid } : {}), ...extra });
+    f.writeJSON({ type, cnonce: cnonce.toString('base64'), proof: proof(key, 'client', type, nonce, cnonce, fp).toString('base64'), ...(token ? { sid: token.sid } : {}), name: require('os').hostname(), ...extra });
     const r = await f.json(1 << 20);
     if (!r.ok) {
       if (r.error === 'auth') throw new RemoteError('auth', 'Das Passwort ist falsch.');
@@ -102,7 +104,7 @@ async function open({ host, port, password, token }, type, extra = {}, timeout =
     const want = proof(key, 'server', type, nonce, cnonce, fp);
     const got = Buffer.from(String(r.proof), 'base64');
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw new RemoteError('mitm', 'Die Gegenstelle konnte sich nicht ausweisen. Verbindung abgebrochen.');
-    return { f, sock, info: { ...r, name: hello.name, version: hello.version, salt: hello.salt, mini: !!hello.mini } };
+    return { f, sock, info: { ...r, name: hello.name, version: hello.version, salt: hello.salt, mini: !!hello.mini, fp: r.fixed ? fp.toString('base64') : '' } };
   } catch (e) {
     sock.destroy();
     if (timedOut) throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });
@@ -162,7 +164,7 @@ class Control extends EventEmitter {
     try {
       for (;;) {
         const m = await this.f.json();
-        if (m.ev === 'monitors') { this.monitors = m.monitors; this.emit('monitors', m.monitors); } else if (m.ev === 'clipboard') this.emit('clipboard', m.text); else if (m.ev === 'privacy') this.emit('privacy', !!m.on); else if (m.ev === 'error') this.emit('notice', m.text);
+        if (m.ev === 'monitors') { this.monitors = m.monitors; this.emit('monitors', m.monitors); } else if (m.ev === 'clipboard') this.emit('clipboard', m.text); else if (m.ev === 'privacy') this.emit('privacy', !!m.on); else if (m.ev === 'password') this.emit('password', m); else if (m.ev === 'error') this.emit('notice', m.text);
       }
     } catch { this.sock.destroy(); this.emit('close'); }
   }

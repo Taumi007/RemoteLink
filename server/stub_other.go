@@ -72,6 +72,7 @@ func launchApp(args ...string) error {
 	log.Printf("App %q", args)
 	return nil
 }
+func notice(t string)         { log.Print("Meldung: " + t) }
 func selfUpdate(string) error { return errors.New("nicht unterstützt") }
 func fetch(string, int64) ([]byte, error) {
 	return nil, errors.New("nicht unterstützt")

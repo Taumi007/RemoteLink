@@ -75,3 +75,4 @@ body.mini { padding: 14px; display: flex; flex-direction: column; gap: 12px; bor
 details > summary { font-weight: 650; } details[open] > summary { margin-bottom: 10px; } details.box form:not(.row) { display: grid; gap: 12px; }
 textarea { resize: vertical; } #found .item, #list .item { flex-wrap: wrap; }
 #obox .count { font-variant-numeric: tabular-nums; margin: 0 0 14px; }
+#weak { position: fixed; right: 18px; bottom: 18px; margin: 0; width: min(560px, 92vw); z-index: 6; } #obox p { white-space: pre-line; }

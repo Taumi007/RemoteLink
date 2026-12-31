@@ -175,7 +175,7 @@ func (w *setupWin) run() error {
 	const tab, border, password, owner = 0x10000, 0x800000, 0x20 | 0x80, 0xB
 	add("STATIC", "RemoteLink Mini-Server", 0, 22, 16, 416, 30, 0, big)
 	w.state = add("STATIC", "", 0, 22, 54, 416, 64, 0, normal)
-	add("STATIC", "Passwort (mindestens 8 Zeichen)", 0, 22, 128, 416, 22, 0, normal)
+	add("STATIC", "Passwort (mindestens 14 Zeichen)", 0, 22, 128, 416, 22, 0, normal)
 	w.pw1 = add("EDIT", "", tab|border|password, 22, 151, 416, 27, 0, normal)
 	add("STATIC", "Passwort wiederholen", 0, 22, 188, 416, 22, 0, normal)
 	w.pw2 = add("EDIT", "", tab|border|password, 22, 211, 416, 27, 0, normal)
@@ -247,8 +247,8 @@ func (w *setupWin) save() {
 		w.start("Wird aktualisiert …", func() error { return install("-") }, "Fertig. Der Server ist aktuell und läuft.")
 		return
 	}
-	if utf8.RuneCountInString(a) < 8 {
-		w.say("Das Passwort braucht mindestens 8 Zeichen.", true)
+	if utf8.RuneCountInString(a) < 14 {
+		w.say("Das Passwort braucht mindestens 14 Zeichen, zum Beispiel vier Wörter.", true)
 		return
 	}
 	if a != b {
@@ -256,7 +256,7 @@ func (w *setupWin) save() {
 		return
 	}
 	w.start("Wird eingerichtet …", func() error {
-		c := Config{Salt: make([]byte, 16), Port: defaultPort}
+		c := Config{Salt: make([]byte, 16), Port: defaultPort, Strong: true}
 		if old, err := loadConfig(filepath.Join(dataDir(), "server.json")); err == nil {
 			c.Port, c.ViewOnly = old.Port, old.ViewOnly
 		}

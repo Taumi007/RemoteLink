@@ -17,7 +17,7 @@ async function status() {
   if (base.running) {
     const h = await A.peek('127.0.0.1', base.port).catch(() => null);
     base.answering = !!h; base.version = h && h.version; base.outdated = !!h && newer(app.getVersion(), h.version);
-    if (h) await A.openLocal(base.port).then(({ sock, info }) => { sock.destroy(); base.options = { viewOnly: !!info.viewOnly, allowAsk: !!info.allowAsk, allowSession: !!info.allowSession }; }, () => {});
+    if (h) await A.openLocal(base.port).then(({ sock, info }) => { sock.destroy(); base.options = { viewOnly: !!info.viewOnly, allowAsk: !!info.allowAsk, allowSession: !!info.allowSession, notify: !!info.notify, strong: info.strong !== false }; }, () => {});
   }
   return base;
 }
@@ -33,16 +33,17 @@ async function elevated(args) {
 }
 
 // Ohne Passwort werden nur die Einstellungen geändert; der Server behält sein Passwort
-async function configure({ viewOnly, allowAsk, allowSession }) { await write({ viewOnly: !!viewOnly, allowAsk: !!allowAsk, allowSession: !!allowSession }); }
+async function configure({ viewOnly, allowAsk, allowSession, notify }) { await write({ viewOnly: !!viewOnly, allowAsk: !!allowAsk, allowSession: !!allowSession, notify: !!notify }); }
+async function logins() { const { sock, info } = await A.openLocal(store.settings().serverPort, 'logins', {}, 5000); sock.destroy(); return info.list; }
 async function write(cfg) {
   const f = path.join(os.tmpdir(), `remotelink-${crypto.randomUUID()}.json`); fs.writeFileSync(f, JSON.stringify(cfg), { mode: 0o600 });
   try { await elevated(['install', f]); } finally { fs.rmSync(f, { force: true }); }
 }
-async function install({ password, port, viewOnly, allowAsk, allowSession }) {
-  if (typeof password !== 'string' || password.length < 8) throw new Error('Das Passwort muss mindestens 8 Zeichen haben.');
+async function install({ password, port, viewOnly, allowAsk, allowSession, notify }) {
+  if (typeof password !== 'string' || [...password].length < 14) throw new Error('Das Passwort muss mindestens 14 Zeichen haben.');
   const p = Number(port) || A.DEFAULT_PORT; if (p < 1024 || p > 65535) throw new Error('Der Port muss zwischen 1024 und 65535 liegen.');
   const salt = crypto.randomBytes(16); const key = await A.deriveKey(password, salt);
-  await write({ salt: salt.toString('base64'), key: key.toString('base64'), port: p, viewOnly: !!viewOnly, allowAsk: !!allowAsk, allowSession: !!allowSession });
+  await write({ salt: salt.toString('base64'), key: key.toString('base64'), port: p, viewOnly: !!viewOnly, allowAsk: !!allowAsk, allowSession: !!allowSession, notify: !!notify, strong: true });
   store.setSettings({ serverPort: p });
 }
 // Nach einem Update der App den Server nachziehen. Er lädt die Fassung selbst von GitHub und baut sie
@@ -57,4 +58,4 @@ async function autoUpdate(tries = 0) {
     }
   } catch { again = 10; } finally { busy = false; if (again && tries < 100) setTimeout(() => autoUpdate(tries + 1), again * 60000); }
 }
-module.exports = { busy: () => busy, status, install, configure, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };
+module.exports = { busy: () => busy, status, logins, install, configure, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };

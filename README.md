@@ -13,7 +13,7 @@ Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne W
 
 ## Einen Windows-PC freigeben
 1. Auf diesem PC RemoteLink öffnen → **Dieser PC**.
-2. Passwort festlegen (mindestens 8 Zeichen) → **Freigabe einschalten** → Windows-Rückfrage bestätigen.
+2. Passwort festlegen (mindestens 14 Zeichen, RemoteLink schlägt auf Wunsch eines vor) → **Freigabe einschalten** → Windows-Rückfrage bestätigen.
 3. Der Server startet ab jetzt mit Windows, auch vor der Anmeldung.
 
 ### Ohne Passwort, nach Rückfrage
@@ -100,9 +100,12 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 
 ## Sicherheit
 - Zum eigenen Windows-Server ist alles verschlüsselt (TLS 1.3); beide Seiten müssen das Passwort kennen.
+- Jeder PC hat einen festen Schlüssel. Die App merkt ihn sich beim ersten Verbinden (ab Server 1.10). Weist sich ein PC später anders aus, warnt sie, bevor irgendetwas vom Passwort hinausgeht. Nach einer Neueinrichtung ist das normal: „Trotzdem vertrauen“.
+- Neue Passwörter brauchen mindestens 14 Zeichen. Ältere kurze gelten weiter. Beim Fernsteuern erinnert die App daran und kann das Passwort des anderen PCs gleich ändern (⋯ → „Passwort dieses PCs ändern“).
+- Auf Wunsch (Dieser PC → Erlaubnisse → „Anmeldungen melden und aufschreiben“) erscheint am PC eine Meldung, wenn sich jemand verbindet. Dazu gibt es eine Liste der letzten Anmeldungen, und die Sperre nach falschen Passwörtern wird immer länger. Beim Mini-Server gibt es das nicht.
 - Der Server nimmt nur Verbindungen aus LAN und VPN an (Port 5980). Bitte trotzdem keinen Port im Router freigeben.
 - Fernseher bekommen einen zufälligen Link, der nur zum Zusehen dient, ungenutzt nach 2 Minuten verfällt und nur auf dem ersten Gerät funktioniert, das ihn öffnet. Das Bild zum Fernseher ist im eigenen Netz nicht verschlüsselt.
-- Bild und Tastatur zu Macs laufen über Apples Bildschirmfreigabe. Dabei ist nur die Anmeldung geschützt, nicht der Bildinhalt; unterwegs deshalb nur über VPN verwenden.
+- Zu Macs laufen Bild, Tastatur und Dateien durch SSH und sind damit verschlüsselt. Dafür muss am Mac „Entfernte Anmeldung“ eingeschaltet sein. Klappt das nicht, fragt die App, statt still unverschlüsselt zu verbinden. Ohne SSH schützt Apples Bildschirmfreigabe nur die Anmeldung, nicht den Bildinhalt.
 
 ## Für Entwickler
 `server/` ist in Go, `app/` in Electron geschrieben.

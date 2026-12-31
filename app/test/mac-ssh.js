@@ -1,0 +1,4 @@
+// Echter Mac: Bildschirmfreigabe durch den SSH-Server von Apple: node test/mac-ssh.js <Benutzer> <Schlüsseldatei>
+const { Client } = require('ssh2'); const fs = require('fs'); const [,, username, key] = process.argv; const c = new Client(); setTimeout(() => { console.error('FEHLER Zeit abgelaufen'); process.exit(1); }, 20000);
+c.on('error', (e) => { console.error('FEHLER', e.message); process.exit(1); }); c.on('ready', () => c.forwardOut('127.0.0.1', 0, '127.0.0.1', 5900, (e, ch) => { if (e) { console.error('FEHLER', e.message); process.exit(1); } ch.once('data', (d) => { console.log('Antwort', d.toString().trim()); if (!d.toString().startsWith('RFB 003')) process.exit(1); ch.write('RFB 003.008\n'); ch.once('data', (x) => { console.log('ok Bildschirmfreigabe durch SSH, Anmeldearten', [...x].join()); process.exit([...x].includes(30) ? 0 : 1); }); }); }));
+c.connect({ host: '127.0.0.1', username, privateKey: fs.readFileSync(key) });
