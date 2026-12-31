@@ -38,7 +38,7 @@ function connect() {
   const c = new Chan(); chan = c;
   const creds = I.credentials ? { ...I.credentials } : {};
   const r = new RFB($('#screen'), c, { shared: true, credentials: creds }); rfb = r;
-  r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r); hookInput(r); if (I.own) vid = hookVideo(r, (err) => { console.log('Video:', err.message); vidBad = true; sendVideo(); toast('Dieses Gerät kommt mit dem Video nicht zurecht, es geht mit Einzelbildern weiter.'); });
+  r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r); hookInput(r); if (I.own) vid = hookVideo(r, () => { noVideo |= vid.stats.codec || 3; sendVideo(); if (noVideo & H264) toast('Dieses Gerät kommt mit dem Video nicht zurecht, es geht mit Einzelbildern weiter.'); });
   r.addEventListener('connect', () => { ready = true; sendVideo(); macVideo(true); tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
   r.addEventListener('credentialsrequired', async () => { const pw = await ask('Passwort', `Passwort für ${I.conn.name || I.conn.host}`, '', true); if (pw === null) { ended = true; window.close(); return; } I.credentials = { ...I.credentials, password: pw.value }; await call('password', pw.value, pw.remember); if (rfb === r) r.sendCredentials(I.credentials); });
   r.addEventListener('securityfailure', (e) => { authFail = e.detail.reason || 'Benutzername oder Passwort ist falsch.'; });
@@ -132,10 +132,10 @@ function hookInput(r) {
   cv.addEventListener('wheel', (e) => { if (!direct()) return; own(e); if (!ok()) return; const [x, y] = wheel.add(e.deltaX, e.deltaY, e.deltaMode); if (x || y) { const b = new DataView(new ArrayBuffer(5)); b.setUint8(0, 252); b.setInt16(1, x); b.setInt16(3, y); chan.send(new Uint8Array(b.buffer)); } }, { capture: true, passive: false });
 }
 // Bewegte Bereiche als Video: melden, welche Codecs dieses Gerät annimmt
-let vid = null; let vidBad = false;
+let vid = null; let noVideo = 0; // Codecs, an denen dieses Gerät gescheitert ist
 async function sendVideo() {
   if (!I.own || I.input < 3) return; const r = rfb; const m = I.conn.video || 'auto'; const can = await codecs(); if (rfb !== r || !ready) return;
-  chan.send(new Uint8Array([253, vidBad || m === 'off' ? 0 : m === 'h264' ? can & H264 : can]));
+  chan.send(new Uint8Array([253, m === 'off' ? 0 : (m === 'h264' ? can & H264 : can) & ~noVideo]));
 }
 window.videoStats = () => (mac || vid) && { ...(mac || vid).stats, on: !!(mac && mac.on) };
 // Mac: Bild als Video über SSH, sofern RemoteLink dort installiert ist
@@ -144,12 +144,12 @@ function macVideo(fresh) {
   if (!macCan()) return; if (fresh) { macKey = ''; if (mac) mac.stop(); mac = null; }
   clearTimeout(macT); macT = setTimeout(async () => {
     const r = rfb; if (!r || !ready || !r._display.width) return; const d = r._display; const g = region(d) || { x: 0, y: 0, w: d.width, h: d.height }; const m = I.conn.video || 'auto'; const q = I.conn.quality ?? 7;
-    const key = [g.x, g.y, g.w, g.h, d.width, d.height, m, q].join(); if (key === macKey) return; macKey = key; if (mac) mac.stop(); mac = null; if (m === 'off') return;
+    const key = [g.x, g.y, g.w, g.h, d.width, d.height, m, q].join(); if (key === macKey) return; macKey = key; if (mac) mac.stop(); mac = null; if (m === 'off' || (noVideo & H264)) return;
     const can = await codecs(); if (rfb !== r || key !== macKey) return; const kbit = Math.round(g.w * g.h / 1000 * 60 * 0.09 * (q >= 9 ? 1.75 : q <= 3 ? 0.35 : 1));
-    mac = new MacVideo({ rfb: r, wish: { x: g.x / d.width, y: g.y / d.height, w: g.w / d.width, h: g.h / d.height, codecs: m === 'h264' ? can & H264 : can, kbit: Math.max(1500, Math.min(80000, kbit)) }, open: (id, w) => call('video-open', id, w).catch(fail), close: chanClose, send: (id, t) => chanSend(id, new TextEncoder().encode(t)), note: (t) => { if (t !== macSaid) { macSaid = t; toast(t); } } });
+    mac = new MacVideo({ rfb: r, wish: { x: g.x / d.width, y: g.y / d.height, w: g.w / d.width, h: g.h / d.height, codecs: (m === 'h264' ? can & H264 : can) & ~noVideo, kbit: Math.max(1500, Math.min(80000, kbit)) }, open: (id, w) => call('video-open', id, w).catch(fail), close: chanClose, bad: (c) => { noVideo |= c || 3; if (!(noVideo & H264)) { macVideo(true); return true; } return false; }, send: (id, t) => chanSend(id, new TextEncoder().encode(t)), note: (t) => { if (t !== macSaid) { macSaid = t; toast(t); } } });
   }, 250);
 }
-const videoMenu = () => { if (isMac() && !I.own && !I.conn.ssh) return [{ h: 'Bewegte Bilder' }, { t: 'Als Video: dafür SSH einschalten', f: () => toast('In der Übersicht die Verbindung bearbeiten und dort SSH einschalten. RemoteLink muss auch am Mac installiert sein.') }, '-']; if (!macCan() && (!I.own || I.input < 3)) return []; const m = I.conn.video || 'auto'; const set = (v) => () => { opt({ video: v }); vidBad = false; sendVideo(); macSaid = ''; macVideo(true); }; return [{ h: `Bewegte Bilder${vidInfo()}` }, { t: 'Video, bester Codec', on: m === 'auto', f: set('auto') }, { t: 'Video, nur H.264', on: m === 'h264', f: set('h264') }, { t: 'Einzelbilder', on: m === 'off', f: set('off') }, '-']; };
+const videoMenu = () => { if (isMac() && !I.own && !I.conn.ssh) return [{ h: 'Bewegte Bilder' }, { t: 'Als Video: dafür SSH einschalten', f: () => toast('In der Übersicht die Verbindung bearbeiten und dort SSH einschalten. RemoteLink muss auch am Mac installiert sein.') }, '-']; if (!macCan() && (!I.own || I.input < 3)) return []; const m = I.conn.video || 'auto'; const set = (v) => () => { opt({ video: v }); noVideo = 0; sendVideo(); macSaid = ''; macVideo(true); }; return [{ h: `Bewegte Bilder${vidInfo()}` }, { t: 'Video, bester Codec', on: m === 'auto', f: set('auto') }, { t: 'Video, nur H.264', on: m === 'h264', f: set('h264') }, { t: 'Einzelbilder', on: m === 'off', f: set('off') }, '-']; };
 const vidInfo = () => { const s = (mac || vid)?.stats; return s && s.codec && Date.now() - (s.at || 0) < 60000 ? ` (${s.codec === 2 ? 'H.265' : 'H.264'}${s.hw ? ', Hardware' : ''})` : ''; };
 const press = (...ks) => { if (!rfb) return; for (const k of ks) rfb.sendKey(k, '', true); for (const k of [...ks].reverse()) rfb.sendKey(k, '', false); rfb.focus(); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

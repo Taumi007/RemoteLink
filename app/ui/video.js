@@ -31,21 +31,23 @@ export function codecString(b, codec) {
 
 export class Decoder {
   // fail: Dieses Gerät kommt mit dem Strom nicht zurecht
-  constructor(fail) { this.fail = fail; this.dec = null; this.wait = []; this.n = 0; this.stats = { frames: 0, bytes: 0, codec: 0, hw: false, w: 0, h: 0 }; }
+  constructor(fail) { this.fail = fail; this.dec = null; this.wait = []; this.n = 0; this.miss = 0; this.stats = { frames: 0, bytes: 0, codec: 0, hw: false, w: 0, h: 0 }; }
   reset() { if (this.dec && this.dec.state !== 'closed') this.dec.close(); this.dec = null; for (const p of this.wait.splice(0)) p.done(null); }
   close() { this.reset(); }
-  broken(e) { this.reset(); this.fail(e); }
+  broken(e) { console.log('Video:', this.stats.codec, e.message); this.reset(); this.fail(e); }
   // Gibt einen Platzhalter zurück, der fertig wird, sobald das Bild dekodiert ist
   decode(data, codec, key, fresh, w, h) {
     if (fresh || !this.dec) {
       this.reset(); if (!key) return null; const name = codecString(data, codec); if (!name) { this.broken(new Error('Kopfdaten fehlen')); return null; }
-      const dec = new VideoDecoder({ error: (e) => { if (this.dec === dec) this.broken(e); }, output: (f) => { const p = this.wait.shift(); if (!p || p.ready) { f.close(); return; } p.done(f); } });
+      const dec = new VideoDecoder({ error: (e) => { if (this.dec === dec) this.broken(e); }, output: (f) => { this.miss = 0; const p = this.wait.shift(); if (!p || p.ready) { f.close(); return; } p.done(f); } });
       this.dec = dec; dec.configure({ codec: name, codedWidth: w, codedHeight: h, optimizeForLatency: true, colorSpace: COLOR, ...(codec === HEVC ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
     }
     const p = { ready: false, frame: null }; p.promise = new Promise((r) => { p.done = (f) => { if (p.ready) return; clearTimeout(p.t); p.frame = f; p.ready = true; r(); }; }); this.wait.push(p);
+    // Manche Decoder geben ein Bild erst mit dem nächsten her, manche gar keines: nicht ewig warten
+    p.t = setTimeout(() => { p.done(null); if (++this.miss === 20) this.broken(new Error('Der Decoder liefert kein Bild')); }, 300);
     Object.assign(this.stats, { codec, w, h }); this.stats.frames++; this.stats.at = Date.now(); this.stats.bytes += data.length;
     try { this.dec.decode(new EncodedVideoChunk({ timestamp: this.n++ * 1000, type: key ? 'key' : 'delta', data })); } catch (e) { this.broken(e); }
-    return p;
+    return p.ready ? null : p;
   }
 }
 
@@ -64,8 +66,7 @@ export function hookVideo(r, fail) {
       if (sock.rQwait('video', n, 10)) return false; const data = sock.rQshiftBytes(n); dec.stats.hw = !!(fl & 4);
       const p = dec.decode(data, codec, !!(fl & 1), !!(fl & 2), fw, fh); if (!p) return true;
       const fin = p.done; p.done = (f) => { if (f) f.crop = { x, y, w, h }; fin(f || none); };
-      // Manche Decoder geben ein Bild erst mit dem nächsten her: dann nicht ewig warten
-      p.t = setTimeout(() => p.done(null), 250);  d.videoFrame(x, y, w, h, p); return true;
+       d.videoFrame(x, y, w, h, p); return true;
     },
   };
   r.addEventListener('disconnect', () => dec.close()); return dec;

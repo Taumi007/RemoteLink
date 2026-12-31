@@ -5,10 +5,10 @@ let slow = false;
 export function throttle(RFB) { const o = RFB.messages.fbUpdateRequest; RFB.messages.fbUpdateRequest = (s, inc, ...a) => { if (slow && inc) setTimeout(() => { try { o(s, inc, ...a); } catch { /* getrennt */ } }, 200); else o(s, inc, ...a); }; }
 export class MacVideo {
   // area() liefert den gezeigten Ausschnitt in Bildpunkten der VNC-Fläche, open(id, wish) öffnet den Kanal
-  constructor({ rfb, area, wish, open, close, send, note }) {
+  constructor({ rfb, area, wish, open, close, send, note, bad }) {
     this.o = { rfb, area, close, send, note }; this.id = `v${crypto.randomUUID()}`; this.buf = []; this.len = 0; this.on = false; this.dead = false;
     this.cv = document.createElement('canvas'); this.cv.className = 'macvideo'; this.cv.hidden = true; document.querySelector('#screen').append(this.cv); this.cx = this.cv.getContext('2d', { alpha: false, desynchronized: true });
-    this.dec = new Decoder((e) => { note(`Video: ${e.message}`); this.stop(); }); queueMicrotask(() => open(this.id, wish));
+    this.dec = new Decoder((e) => { const c = this.stats.codec; this.stop(); if (!bad(c)) note(`Video: ${e.message}`); }); queueMicrotask(() => open(this.id, wish));
   }
   get stats() { return this.dec.stats; }
   event(ev, d) { if (this.dead) return; if (ev === 'data') { this.buf.push(d); this.len += d.length; this.parse(); } else if (ev === 'fail') { if (d.code !== 'ssh') this.o.note(d.message); this.stop(); } else if (ev === 'close') this.stop(); }
