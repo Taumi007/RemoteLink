@@ -57,7 +57,24 @@ func TestWindowsSound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Process.Kill()
-	time.Sleep(9 * time.Second)
+	t0 := time.Now()
+	wait := &audioOut{q: make(chan []byte, 8000)}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() { captureAudio(wait, false, stop); close(done) }()
+	for loud := false; !loud; {
+		select {
+		case x := <-wait.q:
+			for i := 1; x[0] == 1 && i+3 < len(x); i += 4 {
+				loud = loud || int16(binary.LittleEndian.Uint16(x[i:])) > 8000
+			}
+		case <-time.After(40 * time.Second):
+			t.Fatal("Der Prüfton kommt nicht an")
+		}
+	}
+	t.Logf("Prüfton zu hören nach %v", time.Since(t0).Round(time.Millisecond))
+	time.Sleep(time.Second)
+	close(stop)
+	<-done
 	for _, mute := range []bool{false, true} {
 		o := &audioOut{q: make(chan []byte, 4000)}
 		stop, done := make(chan struct{}), make(chan struct{})
