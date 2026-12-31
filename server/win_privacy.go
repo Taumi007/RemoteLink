@@ -28,6 +28,7 @@ var (
 	pUnhook           = user32.NewProc("UnhookWindowsHookEx")
 	pNextHook         = user32.NewProc("CallNextHookEx")
 	pMsgWait          = user32.NewProc("MsgWaitForMultipleObjects")
+	pGetWindowBand    = user32.NewProc("GetWindowBand")
 	pInvalidate       = user32.NewProc("InvalidateRect")
 	pBeginPaint       = user32.NewProc("BeginPaint")
 	pEndPaint         = user32.NewProc("EndPaint")
@@ -156,6 +157,15 @@ func runPrivacy(ready chan error, stop chan struct{}) error {
 	pGetAffinity.Call(h, uintptr(unsafe.Pointer(&got)))
 	if ok == 0 || got != excludeFromCapture {
 		return errors.New("Dieses Windows kann den Bildschirm nicht nur vor Ort ausblenden.")
+	}
+	// Ebene prüfen: Darunter blieben Startmenü und Benachrichtigungen vor Ort sichtbar
+	pSetWindowPos.Call(h, ^uintptr(0), 0, 0, 0, 0, 0x13)
+	if pGetWindowBand.Find() == nil {
+		var band uint32
+		if ok, _, _ := pGetWindowBand.Call(h, uintptr(unsafe.Pointer(&band))); ok != 0 && band != 2 {
+			log.Printf("Fensterebene %d", band)
+			return errors.New("Startmenü und Benachrichtigungen blieben dort sichtbar. Bitte den Server auf dem anderen PC neu einrichten.")
+		}
 	}
 	k, _, e1 := pSetHook.Call(13, hookKeys, inst, 0)
 	m, _, e2 := pSetHook.Call(14, hookMouse, inst, 0)

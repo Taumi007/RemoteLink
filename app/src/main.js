@@ -4,7 +4,7 @@ const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
+const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const macswap = require('./macswap'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
 const invite = require('./invite'); const follow = require('./follow'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
@@ -125,7 +125,8 @@ H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false }; });
+S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
+S('pc-swap', (_, on) => { store.setSettings({ pcSwap: !!on }); });
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });

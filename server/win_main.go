@@ -194,6 +194,12 @@ func startAgent(session uint32) (windows.Handle, error) {
 	if err := windows.SetTokenInformation(dup, windows.TokenSessionId, (*byte)(unsafe.Pointer(&session)), 4); err != nil {
 		return 0, err
 	}
+	// Wie eine Bedienungshilfe (UIAccess): Nur so liegt das schwarze Fenster beim Ausblenden auch über
+	// Startmenü, Suche und Benachrichtigungen
+	on := uint32(1)
+	if err := windows.SetTokenInformation(dup, windows.TokenUIAccess, (*byte)(unsafe.Pointer(&on)), 4); err != nil {
+		log.Printf("UIAccess: %v", err)
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		return 0, err

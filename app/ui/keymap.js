@@ -36,7 +36,10 @@ const SCAN = Object.fromEntries([
 ]);
 // macOS meldet diese Tasten einer PC-Tastatur unter anderem Namen
 const FROM_MAC = { F13: 'PrintScreen', F14: 'ScrollLock', F15: 'Pause', Help: 'Insert' };
-export function scancode(code, key, clientMac) {
+// Wer am Mac Strg und Cmd getauscht hat, meint mit der Taste „Strg“ trotzdem Strg: hier zurücktauschen
+const SWAP = { ControlLeft: 'MetaLeft', ControlRight: 'MetaRight', MetaLeft: 'ControlLeft', MetaRight: 'ControlRight', OSLeft: 'ControlLeft', OSRight: 'ControlRight' };
+export function scancode(code, key, clientMac, swap) {
+  if (swap) code = SWAP[code] || code;
   if (clientMac) {
     code = FROM_MAC[code] || code;
     // Je nach erkannter Bauart vertauscht macOS die Taste links von der 1 mit der neben der linken Umschalttaste
