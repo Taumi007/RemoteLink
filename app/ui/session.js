@@ -1,4 +1,4 @@
-import { hookVideo, codecs, H264 } from './video.js'; import { hookCursor } from './cursor.js';
+import { MacVideo, throttle } from './macvideo.js'; import { hookVideo, codecs, H264 } from './video.js'; import { hookCursor } from './cursor.js';
 import { tvList, soundSelect, linkRow } from './tv.js';
 import RFB from './novnc/core/rfb.js';
 import { $, el, toast, size } from './dom.js';
@@ -9,12 +9,14 @@ const isMac = () => I.conn.type === 'mac'; const opt = (o) => { Object.assign(I.
 const fail = (e) => toast(e.message);
 
 // --- Kanal: verbindet noVNC mit dem Socket im Hauptprozess ---
+let mac = null; let macKey = ''; let macSaid = ''; throttle(RFB);
 class Chan {
   constructor() { this.id = crypto.randomUUID(); this.readyState = 'connecting'; this.binaryType = 'arraybuffer'; this.protocol = ''; this.onopen = null; this.onmessage = null; this.onclose = null; this.onerror = null; }
   send(d) { if (this.readyState === 'open') chanSend(this.id, d.slice()); }
   close() { if (this.readyState !== 'closed') { this.readyState = 'closed'; chanClose(this.id); } }
 }
 on('chan', (id, ev, d) => {
+  if (mac && mac.id === id) { mac.event(ev, d); return; }
   const c = chan; if (!c || c.id !== id) return;
   if (ev === 'open') { c.readyState = 'open'; c.onopen(); } else if (ev === 'data') c.onmessage({ data: d }); else { c.readyState = 'closed'; if (ev === 'fail') c.error = d; if (c.onclose) c.onclose({}); }
 });
@@ -37,13 +39,13 @@ function connect() {
   const creds = I.credentials ? { ...I.credentials } : {};
   const r = new RFB($('#screen'), c, { shared: true, credentials: creds }); rfb = r;
   r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r); hookInput(r); if (I.own) vid = hookVideo(r, (err) => { console.log('Video:', err.message); vidBad = true; sendVideo(); toast('Dieses Gerät kommt mit dem Video nicht zurecht, es geht mit Einzelbildern weiter.'); });
-  r.addEventListener('connect', () => { ready = true; sendVideo(); tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
+  r.addEventListener('connect', () => { ready = true; sendVideo(); macVideo(true); tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
   r.addEventListener('credentialsrequired', async () => { const pw = await ask('Passwort', `Passwort für ${I.conn.name || I.conn.host}`, '', true); if (pw === null) { ended = true; window.close(); return; } I.credentials = { ...I.credentials, password: pw.value }; await call('password', pw.value, pw.remember); if (rfb === r) r.sendCredentials(I.credentials); });
   r.addEventListener('securityfailure', (e) => { authFail = e.detail.reason || 'Benutzername oder Passwort ist falsch.'; });
   r.addEventListener('serververification', async (e) => { const fp = [...new Uint8Array(await crypto.subtle.digest('SHA-256', e.detail.publickey))].slice(0, 8).map((x) => x.toString(16).padStart(2, '0')).join('-'); const b = el('button', { class: 'pri' }, 'Vertrauen und verbinden'); b.onclick = () => { overlay('Verbindung wird aufgebaut …'); r.approveServer(); }; overlay('Server bestätigen', `Fingerabdruck: ${fp}`, b, closeBtn()); });
   r.addEventListener('clipboard', (e) => { if (!I.own) call('clip-from-vnc', e.detail.text); });
   r.addEventListener('disconnect', () => {
-    if (rfb !== r) return; rfb = null; const err = c.error; if (ended) return;
+    if (rfb !== r) return; rfb = null; if (mac) mac.stop(); const err = c.error; if (ended) return;
     const again = el('button', { class: 'pri', onclick: () => { tries = 0; connect(); } }, 'Erneut verbinden');
     if (authFail || (err && ['auth', 'blocked', 'mitm'].includes(err.code))) { const p = el('button', { class: 'pri', onclick: async () => { const x = await ask('Passwort', 'Passwort neu eingeben', '', true); if (!x) return; if (I.credentials) I.credentials.password = x.value; await call('password', x.value, x.remember); tries = 0; connect(); } }, 'Passwort neu eingeben'); overlay('Anmeldung nicht möglich', authFail ? `Der Server hat die Anmeldung abgelehnt (${authFail}).` : err.message, p, closeBtn()); return; }
     if (err && ['session', 'denied', 'busy', 'noask'].includes(err.code)) { again.textContent = 'Erneut anfragen'; overlay(err.code === 'session' ? 'Erlaubnis abgelaufen' : 'Keine Erlaubnis', err.message, again, closeBtn()); return; }
@@ -82,7 +84,7 @@ function hookView(r) {
     return ok;
   };
 }
-const applyView = () => { if (rfb && ready) { rfb._updateClip(); rfb._updateScale(); } };
+const applyView = () => { if (rfb && ready) { rfb._updateClip(); rfb._updateScale(); if (mac) mac.place(); macVideo(); } };
 let dpr = window.devicePixelRatio; window.addEventListener('resize', () => { if (dpr !== window.devicePixelRatio) { dpr = window.devicePixelRatio; applyView(); } });
 function setMonitors(l) {
   monitors = l; const s = $('#mon'); const nm = (m, i) => `Monitor ${i + 1} (${Math.round(m.w)}×${Math.round(m.h)}${m.primary ? ', Haupt' : ''})`; const o = l.map((m, i) => el('option', { value: m.id }, nm(m, i)));
@@ -135,9 +137,20 @@ async function sendVideo() {
   if (!I.own || I.input < 3) return; const r = rfb; const m = I.conn.video || 'auto'; const can = await codecs(); if (rfb !== r || !ready) return;
   chan.send(new Uint8Array([253, vidBad || m === 'off' ? 0 : m === 'h264' ? can & H264 : can]));
 }
-window.videoStats = () => vid && { ...vid.stats };
-const videoMenu = () => { if (!I.own || I.input < 3) return []; const m = I.conn.video || 'auto'; const set = (v) => () => { opt({ video: v }); vidBad = false; sendVideo(); }; return [{ h: `Bewegte Bilder${vidInfo()}` }, { t: 'Video, bester Codec', on: m === 'auto', f: set('auto') }, { t: 'Video, nur H.264', on: m === 'h264', f: set('h264') }, { t: 'Einzelbilder', on: m === 'off', f: set('off') }, '-']; };
-const vidInfo = () => { const s = vid && vid.stats; return s && s.codec && Date.now() - (s.at || 0) < 60000 ? ` (${s.codec === 2 ? 'H.265' : 'H.264'}${s.hw ? ', Hardware' : ''})` : ''; };
+window.videoStats = () => (mac || vid) && { ...(mac || vid).stats, on: !!(mac && mac.on) };
+// Mac: Bild als Video über SSH, sofern RemoteLink dort installiert ist
+const macCan = () => !I.own && isMac() && !!I.conn.ssh; let macT = 0;
+function macVideo(fresh) {
+  if (!macCan()) return; if (fresh) { macKey = ''; if (mac) mac.stop(); mac = null; }
+  clearTimeout(macT); macT = setTimeout(async () => {
+    const r = rfb; if (!r || !ready || !r._display.width) return; const d = r._display; const g = region(d) || { x: 0, y: 0, w: d.width, h: d.height }; const m = I.conn.video || 'auto'; const q = I.conn.quality ?? 7;
+    const key = [g.x, g.y, g.w, g.h, d.width, d.height, m, q].join(); if (key === macKey) return; macKey = key; if (mac) mac.stop(); mac = null; if (m === 'off') return;
+    const can = await codecs(); if (rfb !== r || key !== macKey) return; const kbit = Math.round(g.w * g.h / 1000 * 60 * 0.09 * (q >= 9 ? 1.75 : q <= 3 ? 0.35 : 1));
+    mac = new MacVideo({ rfb: r, wish: { x: g.x / d.width, y: g.y / d.height, w: g.w / d.width, h: g.h / d.height, codecs: m === 'h264' ? can & H264 : can, kbit: Math.max(1500, Math.min(80000, kbit)) }, open: (id, w) => call('video-open', id, w).catch(fail), close: chanClose, send: (id, t) => chanSend(id, new TextEncoder().encode(t)), note: (t) => { if (t !== macSaid) { macSaid = t; toast(t); } } });
+  }, 250);
+}
+const videoMenu = () => { if (isMac() && !I.own && !I.conn.ssh) return [{ h: 'Bewegte Bilder' }, { t: 'Als Video: dafür SSH einschalten', f: () => toast('In der Übersicht die Verbindung bearbeiten und dort SSH einschalten. RemoteLink muss auch am Mac installiert sein.') }, '-']; if (!macCan() && (!I.own || I.input < 3)) return []; const m = I.conn.video || 'auto'; const set = (v) => () => { opt({ video: v }); vidBad = false; sendVideo(); macSaid = ''; macVideo(true); }; return [{ h: `Bewegte Bilder${vidInfo()}` }, { t: 'Video, bester Codec', on: m === 'auto', f: set('auto') }, { t: 'Video, nur H.264', on: m === 'h264', f: set('h264') }, { t: 'Einzelbilder', on: m === 'off', f: set('off') }, '-']; };
+const vidInfo = () => { const s = (mac || vid)?.stats; return s && s.codec && Date.now() - (s.at || 0) < 60000 ? ` (${s.codec === 2 ? 'H.265' : 'H.264'}${s.hw ? ', Hardware' : ''})` : ''; };
 const press = (...ks) => { if (!rfb) return; for (const k of ks) rfb.sendKey(k, '', true); for (const k of [...ks].reverse()) rfb.sendKey(k, '', false); rfb.focus(); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function typeClip() {

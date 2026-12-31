@@ -92,6 +92,8 @@ class Ssh {
       ch.end(input); return undefined;
     }));
   }
+  // Bildschirmvideo: Dateisocket der App RemoteLink am Mac, nur für denselben Benutzer erreichbar
+  local(p) { return new Promise((res, rej) => { this.c.openssh_forwardOutStreamLocal(p, (e, ch) => (e ? rej(e) : res(ch))); }); }
   // --- Mac: Zwischenablage mit vollem Unicode ---
   setClipboard(t) { return this.exec('LC_CTYPE=UTF-8 pbcopy', Buffer.from(t.replace(/\r\n/g, '\n'), 'utf8')); }
   watchClipboard(cb) {

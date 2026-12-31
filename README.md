@@ -90,6 +90,8 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 - Vollbild: Strg+Alt+Enter. Die Leiste erscheint, wenn die Maus den oberen Rand berührt.
 - Windows vom Mac aus: Die Tastatur wirkt wie eine PC-Tastatur, die direkt am Windows-PC steckt: Strg, Alt, AltGr, Windows-Taste, Entf und F-Tasten gehen 1:1 durch, welches Zeichen entsteht, bestimmt das dort eingestellte Layout. Auf einer Mac-Tastatur ist Cmd die Windows-Taste und Option Alt. Wer lieber mit Cmd+C kopiert, stellt unter „Optionen“ auf „Mac-Tastatur“ um. Kürzel, die macOS selbst abfängt (Cmd+Tab, Cmd+Leertaste, Strg+Pfeile), gibt es unter „Tasten“.
 - Maus: Zusatztasten (Zurück, Vor) und das waagrechte Rad werden durchgereicht.
+- Bewegte Bilder: Bereiche, die sich laufend ändern (Videos, Scrollen, Fenster ziehen), kommen als Video mit bis zu 60 Bildern pro Sekunde; der Rest bleibt scharf und wird verlustfrei nachgezogen, sobald er steht. Den Codec handeln beide Seiten aus: H.265, wenn beide es in Hardware können, sonst H.264. Einstellbar unter „Optionen → Bewegte Bilder“.
+- Mac als Video: Dafür RemoteLink (ab 1.9) auch auf dem Mac installieren, bei der Verbindung SSH einschalten und am Mac einmal die Bildschirmaufnahme erlauben. Maus und Tastatur laufen weiter über Apples Bildschirmfreigabe. Ohne das bleibt es beim gewöhnlichen VNC-Bild.
 - Monitore: links in der Leiste auswählen, „+ Fenster“ öffnet einen weiteren.
 - Dateien: Knopf „Dateien“, oder Dateien aus dem Explorer/Finder auf das Fenster ziehen.
 - „Eintippen“ tippt den Text der Zwischenablage, z. B. für Passwortfelder.

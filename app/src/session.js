@@ -88,6 +88,22 @@ class Session {
   }
   closeChan(id) { const c = this.chans.get(id); if (!c) return; this.chans.delete(id); if (c.sock) c.sock.destroy(); }
 
+  // Mac als Video: Läuft die App dort nicht, wird sie über SSH gestartet
+  async openVideo(win, id, wish) {
+    const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); };
+    const c = { win }; this.chans.set(id, c); const gone = () => this.chans.get(id) !== c || dead();
+    try {
+      try { await this.side(); } catch (e) { throw Object.assign(new Error(e.message), { code: 'ssh' }); } if (!this.ssh || gone()) return; const p = process.env.REMOTELINK_BILD_SOCKET || `${this.ssh.home}/Library/Application Support/RemoteLink/bild.sock`; let s = null;
+      for (let i = 0; !s && i < 8; i++) {
+        s = await this.ssh.local(p).catch(() => null); if (s || gone()) break;
+        if (i === 0) await this.ssh.exec('open -ga RemoteLink').catch(() => { throw Object.assign(new Error('Für flüssiges Video muss RemoteLink (ab 1.9) auch am Mac installiert sein.'), { code: 'noapp' }); }); await new Promise((r) => setTimeout(r, 1200));
+      }
+      if (!s) throw Object.assign(new Error('RemoteLink antwortet am Mac nicht. Für flüssiges Video dort mindestens Version 1.9 installieren.'), { code: 'noapp' });
+      if (gone()) { s.destroy(); return; }
+      c.sock = s; send('open'); s.on('data', (d) => send('data', d)); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); }); s.write(`${JSON.stringify(wish)}\n`);
+    } catch (e) { this.chans.delete(id); send('fail', { code: e.code, message: e.message }); }
+  }
+
   // --- Zwischenablage ---
   async pushClip() {
     if (this.conn.clipboard === false) return;

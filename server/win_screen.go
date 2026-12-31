@@ -273,7 +273,10 @@ func (c *winCapturer) Grab() (w, h int, pix []byte, err error) {
 				return
 			}
 		}
-		if !c.draw && c.mon != "*" && c.dup.grab(a, c.d.pix) {
+		c.mu.Lock()
+		one := c.mon != "*"
+		c.mu.Unlock()
+		if !c.draw && one && c.dup.grab(a, c.d.pix) {
 			w, h, pix = a.W, a.H, c.d.pix
 			return
 		}

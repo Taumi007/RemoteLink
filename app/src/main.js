@@ -4,7 +4,7 @@ const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
+const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
 const invite = require('./invite'); const follow = require('./follow'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
@@ -129,6 +129,7 @@ S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return 
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
+S('video-open', ({ session: s, win }, id, w) => { const n = (v) => (Number.isFinite(v) ? v : 0); if (s.conn.type === 'mac' && s.conn.ssh) s.openVideo(win, String(id), { x: n(w.x), y: n(w.y), w: n(w.w), h: n(w.h), codecs: n(w.codecs) & 3, ...(w.kbit ? { kbit: n(w.kbit) } : {}) }); });
 S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'video']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
@@ -179,7 +180,7 @@ app.whenReady().then(() => {
   const allowed = ['fullscreen', 'keyboardLock', 'pointerLock'];
   session.defaultSession.setPermissionRequestHandler((_, p, cb) => cb(allowed.includes(p)));
   session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
-  ui.serve(session.defaultSession); source.init(); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
+  ui.serve(session.defaultSession); source.init(); macbild.serve(logErr); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
   const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
   if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
   // Außerhalb von „Programme“ kann sich die App nicht selbst aktualisieren, und macOS vergisst leichter ihre Erlaubnisse
@@ -191,7 +192,7 @@ app.whenReady().then(() => {
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => {
     const m = updateMode(); if (m === 'notify') updater.check();
-    const idle = () => !sessions.size && !source.active() && !cast.busy() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
+    const idle = () => !sessions.size && !source.active() && !macbild.active() && !cast.busy() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
     if (m === 'auto') updater.background(idle, () => store.setSettings({ startHidden: !home || !home.isVisible() })).catch(logErr);
   };
   if (app.isPackaged) { setTimeout(auto, 5000); setInterval(auto, 12 * 3600 * 1000); }

@@ -157,7 +157,7 @@ final class Source: NSObject, SCStreamOutput, SCStreamDelegate {
   var fit = (0, 0)
 
   func start() async {
-    guard let id = display(wish) else { fail("Der Bildschirm wurde nicht gefunden.") }
+    guard let id = display(wish) else { fail("mehrere") }
     if !CGPreflightScreenCaptureAccess() {
       CGRequestScreenCaptureAccess()
       fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten.")

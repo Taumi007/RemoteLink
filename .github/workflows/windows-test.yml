@@ -20,7 +20,7 @@ jobs:
       - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core
       - run: go vet -unsafeptr=false . && go test .
         working-directory: server
-      - run: npm version 1.8.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
+      - run: npm version 1.9.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
       - name: Alte Serverfassung bauen, App still installieren
         run: |
           (cd ../server && go build -ldflags "-H windowsgui -X main.version=0.9.0 -X main.releaseURL=http://127.0.0.1:8099/" -o ../dist/alt.exe .)
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm run dist:mac
+      - run: npm ci && npm run dist:mac && node test/macbild.js mac/bin/remotelink-bild /tmp/probe && ls -l ../dist/mac*/RemoteLink.app/Contents/Resources/remotelink-bild
       - name: Paket prüfen und starten
         run: |
           for a in arm64 x64; do
