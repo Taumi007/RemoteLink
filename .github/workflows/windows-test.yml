@@ -17,7 +17,7 @@ jobs:
         with: { node-version: 22 }
       - uses: actions/setup-go@v5
         with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
-      - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core
+      - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core && node node_modules/electron/install.js
       - run: go vet -unsafeptr=false . && go test .
         working-directory: server
       - run: npm version 1.9.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
