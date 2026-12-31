@@ -7,6 +7,7 @@ public class Feld : TextBox {
   public string Spur = "";
   [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string id, uint f);
   [DllImport("user32")] static extern IntPtr ActivateKeyboardLayout(IntPtr h, uint f);
+  [DllImport("user32")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr h);
   public string Deutsch() { return ActivateKeyboardLayout(LoadKeyboardLayout("00000407", 1), 0).ToString(); }
   protected override void WndProc(ref Message m) {
@@ -20,5 +21,5 @@ public class Feld : TextBox {
 $f = New-Object Windows.Forms.Form; $f.Text = 'Tastentest'; $f.TopMost = $true; $f.StartPosition = 'Manual'; $f.Location = '100,100'; $f.Size = '500,400'
 $t = New-Object Feld; $t.Multiline = $true; $t.Dock = 'Fill'; $f.Controls.Add($t); $script:n = 0
 $u = New-Object Windows.Forms.Timer; $u.Interval = 200
-$u.add_Tick({ $script:n++; if ($script:n -eq 3) { [void]$t.Deutsch(); [void][Feld]::SetForegroundWindow($f.Handle); [void]$t.Focus() }; @{ text = $t.Text; log = $t.Spur; bereit = ($script:n -gt 6); fokus = $t.Focused } | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 $Datei; if ($script:n -gt 200) { $f.Close() } })
+$u.add_Tick({ $script:n++; if ($script:n -eq 3) { [void]$t.Deutsch(); [void][Feld]::SetForegroundWindow($f.Handle); [void]$t.Focus() }; @{ text = $t.Text; log = $t.Spur; bereit = ($script:n -gt 6); fokus = $t.Focused; maus = "$([Windows.Forms.Cursor]::Position)"; vorn = ([Feld]::GetForegroundWindow() -eq $f.Handle) } | ConvertTo-Json -Compress | Set-Content -Encoding UTF8 $Datei; if ($script:n -gt 200) { $f.Close() } })
 $f.add_Shown({ $f.Activate(); $u.Start() }); [Windows.Forms.Application]::Run($f)
