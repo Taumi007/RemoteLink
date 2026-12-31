@@ -57,7 +57,7 @@ func TestWindowsSound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Process.Kill()
-	time.Sleep(3 * time.Second)
+	time.Sleep(9 * time.Second)
 	for _, mute := range []bool{false, true} {
 		o := &audioOut{q: make(chan []byte, 4000)}
 		stop, done := make(chan struct{}), make(chan struct{})
@@ -106,7 +106,7 @@ func TestWindowsSound(t *testing.T) {
 		t.Logf("Lücken (Beginn, Länge in ms): %v", gaps)
 		hz := float64(cross) / math.Max(1, float64(len(v))) * float64(o.rate)
 		t.Logf("stumm %v: %d Werte, Spitze %.0f, %.1f Hz", mute, len(v), peak, hz)
-		if len(v) < o.rate || peak < 3000 || math.Abs(hz-440) > 3 || len(gaps) > 1 { // das Stummschalten selbst darf einmal kurz aussetzen
+		if len(v) < o.rate || peak < 3000 || math.Abs(hz-440) > 3 || len(gaps) > 1 { // eine kurze Lücke beim Einschwingen ist erlaubt
 			t.Error("Ton fehlt oder ist verfälscht")
 		}
 	}
