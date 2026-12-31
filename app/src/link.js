@@ -102,7 +102,7 @@ async function open({ host, port, password, token }, type, extra = {}, timeout =
     const want = proof(key, 'server', type, nonce, cnonce, fp);
     const got = Buffer.from(String(r.proof), 'base64');
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) throw new RemoteError('mitm', 'Die Gegenstelle konnte sich nicht ausweisen. Verbindung abgebrochen.');
-    return { f, sock, info: { ...r, name: hello.name, version: hello.version, salt: hello.salt } };
+    return { f, sock, info: { ...r, name: hello.name, version: hello.version, salt: hello.salt, mini: !!hello.mini } };
   } catch (e) {
     sock.destroy();
     if (timedOut) throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' });

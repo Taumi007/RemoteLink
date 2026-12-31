@@ -2,6 +2,7 @@
 // daraus H.265 oder H.264. Gestartet von der App RemoteLink; sie reicht die Pakete über SSH weiter.
 //   Eingabe (Zeilen):  {"x":0,"y":0,"w":1,"h":1,"codecs":3,"kbit":20000}   danach: ack | key | ende
 //   Ausgabe: Länge(4) Codec(1) Merker(1) Breite(2) Höhe(2) Daten mit Startcodes; Codec 0 = Fehlertext
+import CoreAudio
 import CoreGraphics
 import CoreMedia
 import CoreVideo
@@ -28,7 +29,7 @@ func fail(_ s: String) -> Never {
   exit(1)
 }
 
-struct Wish: Decodable { var x, y, w, h: Double; var codecs: UInt8; var kbit: Int?; var test: Bool? }
+struct Wish: Decodable { var x, y, w, h: Double; var codecs: UInt8; var kbit: Int?; var test: Bool?; var audio: Bool? }
 
 // Welcher Bildschirm gemeint ist, sagt sein Anteil an der Gesamtfläche
 func display(_ wish: Wish) -> CGDirectDisplayID? {
@@ -241,9 +242,75 @@ final class Source: NSObject, SCStreamOutput, SCStreamDelegate {
   var probe: DispatchSourceTimer?
 }
 
+// Nur der Ton: 16 Bit, stereo, verschränkt; Codec 3, statt der Breite die Abtastrate. Bei Stille kommt nichts.
+final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
+  var stream: SCStream?, quiet = 0, timer: DispatchSourceTimer?
+  func put(_ l: UnsafePointer<Float>, _ r: UnsafePointer<Float>, _ n: Int, _ step: Int, _ rate: Int) {
+    var d = Data(capacity: n * 4), silent = true
+    for i in 0..<n {
+      for v in [l[i * step], r[i * step]] {
+        if abs(v) > 1e-5 { silent = false }
+        let x = Int16(max(-32768, min(32767, (v * 32767).rounded())))
+        d.append(UInt8(truncatingIfNeeded: x)); d.append(UInt8(truncatingIfNeeded: x >> 8))
+      }
+    }
+    quiet = silent ? quiet + n : 0
+    if quiet < rate / 2 { packet(3, 0, rate, 2, d) }
+  }
+  func start() async {
+    if !CGPreflightScreenCaptureAccess() {
+      CGRequestScreenCaptureAccess()
+      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten.")
+    }
+    do {
+      let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+      guard let d = c.displays.first else { fail("Am Mac ist kein Bildschirm verfügbar.") }
+      let f = SCStreamConfiguration()
+      f.capturesAudio = true; f.sampleRate = 48000; f.channelCount = 2; f.excludesCurrentProcessAudio = true
+      f.width = 16; f.height = 16; f.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+      let s = SCStream(filter: SCContentFilter(display: d, excludingWindows: []), configuration: f, delegate: self)
+      try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: work)
+      try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: work)
+      try await s.startCapture()
+      stream = s
+    } catch { fail("Tonaufnahme: \(error.localizedDescription)") }
+  }
+  func stream(_ s: SCStream, didStopWithError e: Error) { fail("Tonaufnahme beendet: \(e.localizedDescription)") }
+  func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .audio, let a = sb.formatDescription?.audioStreamBasicDescription, a.mFormatFlags & kAudioFormatFlagIsFloat != 0, a.mBitsPerChannel == 32 else { return }
+    try? sb.withAudioBufferList { list, _ in
+      guard let b = list.first, let p = b.mData?.assumingMemoryBound(to: Float.self) else { return }
+      let rate = Int(a.mSampleRate)
+      if list.count > 1, let q = list[1].mData?.assumingMemoryBound(to: Float.self) {
+        put(p, q, Int(b.mDataByteSize) / 4, 1, rate)
+      } else {
+        let k = max(1, Int(b.mNumberChannels))
+        put(p, k > 1 ? p + 1 : p, Int(b.mDataByteSize) / 4 / k, k, rate)
+      }
+    }
+  }
+  func tone() {
+    var n = 0
+    let t = DispatchSource.makeTimerSource(queue: work)
+    t.schedule(deadline: .now(), repeating: 0.02)
+    t.setEventHandler {
+      let l = (0..<960).map { Float(0.4 * sin(2 * Double.pi * 440 * Double(n + $0) / 48000)) }
+      n += 960
+      self.put(l, l, 960, 1, 48000)
+    }
+    t.resume(); timer = t
+  }
+}
+
 setvbuf(stdout, nil, _IONBF, 0)
 signal(SIGPIPE, SIG_IGN)
 guard let line = readLine(), let wish = try? JSONDecoder().decode(Wish.self, from: Data(line.utf8)) else { exit(2) }
+if wish.audio == true {
+  let sound = Sound()
+  if wish.test == true { sound.tone() } else { Task { await sound.start() } }
+  Thread.detachNewThread { while let l = readLine(), l != "ende" {}; exit(0) }
+  dispatchMain()
+}
 let source = Source(wish)
 if wish.test == true { source.pattern() } else { Task { await source.start() } }
 Thread.detachNewThread {

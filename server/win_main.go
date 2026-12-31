@@ -75,6 +75,7 @@ func main() {
 			windows.SetPriorityClass(windows.CurrentProcess(), windows.BELOW_NORMAL_PRIORITY_CLASS)
 		}
 		cleanUpdate()
+		go unmuteAfterCrash()
 		err = runServer(filepath.Join(dataDir(), "server.json"))
 	case "run":
 		err = runServer(os.Args[2])

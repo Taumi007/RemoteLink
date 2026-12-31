@@ -37,7 +37,14 @@ var updateMu sync.Mutex
 func fetch(url string, max int64) ([]byte, error) {
 	c := &http.Client{Timeout: 4 * time.Minute}
 	r, err := c.Get(url)
+	var ce *tls.CertificateVerificationError
+	if err != nil && errors.As(err, &ce) && ownRoots() != nil {
+		// Alte Windows-Fassungen kennen die heutigen Zertifizierungsstellen oft nicht: mit eigener Liste prüfen
+		c.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{RootCAs: ownRoots()}}
+		r, err = c.Get(url)
+	}
 	if err != nil {
+		log.Printf("Abruf: %v", err)
 		return nil, errors.New("GitHub ist gerade nicht erreichbar.")
 	}
 	defer r.Body.Close()
@@ -56,7 +63,7 @@ func selfUpdate(v string) error {
 	if err := checkVersion(v); err != nil {
 		return err
 	}
-	if !asAgent || mini {
+	if !asAgent {
 		return errors.New("Der Server läuft nicht als Dienst.")
 	}
 	if !updateMu.TryLock() {
@@ -68,6 +75,9 @@ func selfUpdate(v string) error {
 		arch = "arm64"
 	}
 	name := "remotelink-server-" + arch + ".exe"
+	if mini {
+		name = miniName(v)
+	}
 	base := releaseURL + "v" + v + "/"
 	list, err := fetch(base+"server-sha256.txt", 64<<10)
 	if err != nil {

@@ -12,4 +12,5 @@ for (const [dir, arch] of [['x64', 'amd64'], ['arm64', 'arm64']]) build(path.joi
 const crypto = require('crypto'); const dist = path.join(root, 'dist'); fs.mkdirSync(dist, { recursive: true });
 fs.writeFileSync(path.join(dist, 'server-sha256.txt'), ['x64', 'arm64'].map((a) => { const n = `remotelink-server-${a}.exe`; const b = fs.readFileSync(path.join(root, 'app', 'server', a, 'remotelink-server.exe')); fs.writeFileSync(path.join(dist, n), b); return `${crypto.createHash('sha256').update(b).digest('hex')}  ${n}\n`; }).join(''));
 // Go 1.20 ist die letzte Version, deren Programme unter Windows 7 laufen
-build(path.join(root, 'dist', `RemoteLink-Mini-Server-${version}-Windows7.exe`), '386', ['-modfile=mini.mod', '-tags=mini'], { GOTOOLCHAIN: 'go1.20.14' });
+const mini = `RemoteLink-Mini-Server-${version}-Windows7.exe`; build(path.join(root, 'dist', mini), '386', ['-modfile=mini.mod', '-tags=mini'], { GOTOOLCHAIN: 'go1.20.14' });
+fs.appendFileSync(path.join(dist, 'server-sha256.txt'), `${crypto.createHash('sha256').update(fs.readFileSync(path.join(dist, mini))).digest('hex')}  ${mini}\n`);

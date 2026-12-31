@@ -73,6 +73,9 @@ func launchApp(args ...string) error {
 	return nil
 }
 func selfUpdate(string) error { return errors.New("nicht unterstützt") }
+func fetch(string, int64) ([]byte, error) {
+	return nil, errors.New("nicht unterstützt")
+}
 
 const testSpeaker = true
 

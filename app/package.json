@@ -5,7 +5,7 @@
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/keymap.mjs && node test/unit.js && node test/macupdate.js && node test/airplay.mjs",
+    "test": "node test/keymap.mjs && node test/sound.mjs && node test/unit.js && node test/macupdate.js && node test/airplay.mjs",
     "server": "node build/server.js",
     "dist:win": "npm run server && electron-builder --win --publish never",
     "dist:mac": "node build/macbild.js && electron-builder --mac --publish never"

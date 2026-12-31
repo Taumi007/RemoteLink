@@ -229,6 +229,7 @@ type Server struct {
 	cast   *castHub
 	grants grants
 	active atomic.Int32  // laufende Fernsteuerungen und Fernseher
+	next   atomic.Value  // Mini-Server: Version, die eingebaut werden soll
 	preAu  chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
 }
 
@@ -244,6 +245,7 @@ func serve(cfg *Config) error {
 	}
 	log.Printf("RemoteLink Server %s bereit auf Port %d", version, cfg.Port)
 	go discovery(cfg.Port)
+	go s.updateMini()
 	tc := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
 	for {
 		c, err := ln.Accept()
@@ -327,7 +329,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	nonce := make([]byte, 32)
 	rand.Read(nonce)
 	hn, _ := os.Hostname()
-	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce, "ask": s.cfg.AllowSession, "offer": s.cfg.AllowSession && !mini}); err != nil {
+	if err := c.writeJSON(map[string]any{"v": 1, "app": "remotelink", "version": version, "name": hn, "salt": s.cfg.Salt, "nonce": nonce, "ask": s.cfg.AllowSession, "mini": mini, "offer": s.cfg.AllowSession && !mini}); err != nil {
 		return
 	}
 	var h clientHello
@@ -434,7 +436,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -446,7 +448,12 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	case "screen":
 		err = serveScreen(c, h.Monitor, viewOnly, false)
 	case "control":
-		err = serveControl(c, viewOnly)
+		err = s.serveControl(c, viewOnly)
+	case "audio":
+		if t, ok := raw.(*net.TCPConn); ok { // Ton darf sich unterwegs nicht anstauen
+			t.SetWriteBuffer(16 << 10)
+		}
+		err = serveAudio(c, !viewOnly)
 	case "files":
 		if viewOnly {
 			c.writeJSON(map[string]any{"ok": false, "error": "Dieser PC erlaubt nur Zuschauen."})
@@ -464,7 +471,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 
 // ---- Steuerkanal ----
 
-func serveControl(c *frameConn, viewOnly bool) error {
+func (s *Server) serveControl(c *frameConn, viewOnly bool) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	if !viewOnly {
@@ -523,6 +530,13 @@ func serveControl(c *frameConn, viewOnly bool) error {
 			if err := sendSAS(); err != nil {
 				c.writeJSON(map[string]any{"ev": "error", "text": err.Error()})
 			}
+		case "update": // Mini-Server: Die App hat gemerkt, dass er veraltet ist
+			go func() {
+				if err := s.checkMini(); err != nil {
+					log.Printf("Update: %v", err)
+					c.writeJSON(map[string]any{"ev": "error", "text": "Der Mini-Server dort ist veraltet und konnte sich nicht aktualisieren: " + err.Error()})
+				}
+			}()
 		case "lock":
 			lockWorkstation()
 		case "privacy":

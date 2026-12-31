@@ -18,7 +18,7 @@ process.on('uncaughtException', logErr); process.on('unhandledRejection', logErr
 
 let home = null; const sessions = new Map(); const winInfo = new Map(); // webContents.id -> {session, monitor}
 const bg = () => (nativeTheme.shouldUseDarkColors ? '#16181c' : '#f5f5f3');
-const webPreferences = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false };
+const webPreferences = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' };
 const icon = path.join(__dirname, '..', 'build', 'icon.png');
 
 function showHome() {
@@ -133,7 +133,8 @@ S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
 S('video-open', ({ session: s, win }, id, w) => { const n = (v) => (Number.isFinite(v) ? v : 0); if (s.conn.type === 'mac' && s.conn.ssh) s.openVideo(win, String(id), { x: n(w.x), y: n(w.y), w: n(w.w), h: n(w.h), codecs: n(w.codecs) & 3, ...(w.kbit ? { kbit: n(w.kbit) } : {}) }); });
-S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'video']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
+S('audio-open', ({ session: s, win }, id, o) => { if (s.own || (s.conn.type === 'mac' && s.conn.ssh)) s.openAudio(win, String(id), { mute: !!o.mute, low: !!o.low, auto: !!o.auto }); });
+S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'video', 'sound']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
 S('privacy', async ({ session: s, win }, on) => {

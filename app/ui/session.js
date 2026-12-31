@@ -1,6 +1,7 @@
 import { MacVideo, throttle } from './macvideo.js'; import { hookVideo, codecs, H264 } from './video.js'; import { hookCursor } from './cursor.js';
 import { tvList, soundSelect, linkRow } from './tv.js';
 import RFB from './novnc/core/rfb.js';
+import { Sound } from './sound.js';
 import { $, el, toast, size } from './dom.js';
 import { mapKey, macKeys, charKeysym, scancode, Wheel } from './keymap.js';
 const { call, on, chanSend, chanClose, pathOf } = window.api;
@@ -16,6 +17,7 @@ class Chan {
   close() { if (this.readyState !== 'closed') { this.readyState = 'closed'; chanClose(this.id); } }
 }
 on('chan', (id, ev, d) => {
+  if (sound && sound.id === id) { sound.event(ev, d); return; }
   if (mac && mac.id === id) { mac.event(ev, d); return; }
   const c = chan; if (!c || c.id !== id) return;
   if (ev === 'open') { c.readyState = 'open'; c.onopen(); } else if (ev === 'data') c.onmessage({ data: d }); else { c.readyState = 'closed'; if (ev === 'fail') c.error = d; if (c.onclose) c.onclose({}); }
@@ -39,13 +41,13 @@ function connect() {
   const creds = I.credentials ? { ...I.credentials } : {};
   const r = new RFB($('#screen'), c, { shared: true, credentials: creds }); rfb = r;
   r.background = '#0b0c0e'; r.showDotCursor = true; r.qualityLevel = I.conn.quality ?? 7; r.compressionLevel = 2; r.viewOnly = !!I.conn.viewOnly; hookView(r); hookKeys(r); hookInput(r); if (I.own) vid = hookVideo(r, () => { noVideo |= vid.stats.codec || 3; sendVideo(); if (noVideo & H264) toast('Dieses Gerät kommt mit dem Video nicht zurecht, es geht mit Einzelbildern weiter.'); });
-  r.addEventListener('connect', () => { ready = true; sendVideo(); macVideo(true); tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
+  r.addEventListener('connect', () => { ready = true; sendVideo(); macVideo(true); playSound(true); tries = 0; overlay(); r.focus(); applyView(); if (!I.own) call('clip-sync').catch(() => {}); });
   r.addEventListener('credentialsrequired', async () => { const pw = await ask('Passwort', `Passwort für ${I.conn.name || I.conn.host}`, '', true); if (pw === null) { ended = true; window.close(); return; } I.credentials = { ...I.credentials, password: pw.value }; await call('password', pw.value, pw.remember); if (rfb === r) r.sendCredentials(I.credentials); });
   r.addEventListener('securityfailure', (e) => { authFail = e.detail.reason || 'Benutzername oder Passwort ist falsch.'; });
   r.addEventListener('serververification', async (e) => { const fp = [...new Uint8Array(await crypto.subtle.digest('SHA-256', e.detail.publickey))].slice(0, 8).map((x) => x.toString(16).padStart(2, '0')).join('-'); const b = el('button', { class: 'pri' }, 'Vertrauen und verbinden'); b.onclick = () => { overlay('Verbindung wird aufgebaut …'); r.approveServer(); }; overlay('Server bestätigen', `Fingerabdruck: ${fp}`, b, closeBtn()); });
   r.addEventListener('clipboard', (e) => { if (!I.own) call('clip-from-vnc', e.detail.text); });
   r.addEventListener('disconnect', () => {
-    if (rfb !== r) return; rfb = null; if (mac) mac.stop(); const err = c.error; if (ended) return;
+    if (rfb !== r) return; rfb = null; if (mac) mac.stop(); if (sound) { sound.stop(); sound = null; drawSound(); } clearTimeout(soundT); const err = c.error; if (ended) return;
     const again = el('button', { class: 'pri', onclick: () => { tries = 0; connect(); } }, 'Erneut verbinden');
     if (authFail || (err && ['auth', 'blocked', 'mitm'].includes(err.code))) { const p = el('button', { class: 'pri', onclick: async () => { const x = await ask('Passwort', 'Passwort neu eingeben', '', true); if (!x) return; if (I.credentials) I.credentials.password = x.value; await call('password', x.value, x.remember); tries = 0; connect(); } }, 'Passwort neu eingeben'); overlay('Anmeldung nicht möglich', authFail ? `Der Server hat die Anmeldung abgelehnt (${authFail}).` : err.message, p, closeBtn()); return; }
     if (err && ['session', 'denied', 'busy', 'noask'].includes(err.code)) { again.textContent = 'Erneut anfragen'; overlay(err.code === 'session' ? 'Erlaubnis abgelaufen' : 'Keine Erlaubnis', err.message, again, closeBtn()); return; }
@@ -163,6 +165,17 @@ async function typeClip() {
   const t = (await call('clip-text')).replace(/\r\n?/g, '\n'); if (!t) { toast('Die Zwischenablage enthält keinen Text.'); return; } if (t.length > 5000) { toast('Der Text ist zum Eintippen zu lang (höchstens 5000 Zeichen).'); return; }
   const r = rfb; r?.focus(); let n = 0; for (const ch of t) { if (rfb !== r || !r) return; const k = charKeysym(ch); if (k) { r.sendKey(k, '', true); r.sendKey(k, '', false); } if (++n % 5 === 0) await sleep(20); }
 }
+// --- Ton des anderen Geräts ---
+let sound = null; let soundT; const canSound = () => I.own || (isMac() && I.conn.ssh);
+const drawSound = () => { const m = I.conn.sound; const b = $('#snd'); b.hidden = !canSound(); const on = !!sound; b.classList.toggle('pri', on); b.textContent = !on ? 'Ton' : m === 'here' && I.own ? 'Ton nur hier' : 'Ton an'; b.title = 'Ton des anderen Geräts hier hören'; };
+function playSound(auto) {
+  clearTimeout(soundT); if (sound) sound.stop(); sound = null; const m = I.conn.sound; if (canSound() && ready && (m === 'both' || m === 'here')) {
+    const s = new Sound({ open: (id) => call('audio-open', id, { mute: m === 'here', low: (I.conn.quality ?? 7) <= 3, auto }).catch(fail), close: chanClose, note: toast, end: (why) => { if (sound !== s) return; sound = null; drawSound(); if (why === 'lost') soundT = setTimeout(() => playSound(true), 3000); } }); sound = s;
+  } drawSound();
+}
+$('#snd').onclick = () => { const set = (v) => () => { opt({ sound: v }); playSound(false); rfb?.focus(); }; const m = sound ? I.conn.sound : 'off';
+  openMenu($('#snd'), [{ h: 'Ton' }, { t: 'Aus', on: m === 'off', f: set('off') }, { t: I.own ? 'Hier und am anderen PC' : 'Hier abspielen', on: m === 'both' || (m === 'here' && !I.own), f: set('both') }, I.own && { t: 'Nur hier (dort stumm)', on: m === 'here', f: set('here') }]); };
+window.soundStats = () => sound && sound.stats();
 const drawPrivacy = (p) => { const b = $('#priv'); b.hidden = !p.can; b.textContent = p.on ? 'Dort ausgeblendet' : 'Dort ausblenden'; b.setAttribute('aria-pressed', p.on); b.classList.toggle('pri', p.on); }; $('#priv').onclick = () => { call('privacy', $('#priv').getAttribute('aria-pressed') !== 'true').then(() => rfb?.focus()).catch(fail); };
 $('#paste').onclick = () => typeClip().catch(fail);
 

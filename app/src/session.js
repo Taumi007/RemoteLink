@@ -1,6 +1,6 @@
 'use strict';
 const { clipboard, dialog } = require('electron'); const { randomUUID } = require('crypto');
-const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow');
+const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow'); const { newer } = require('./updater');
 
 const norm = (t) => t.replace(/\r\n/g, '\n');
 
@@ -51,6 +51,7 @@ class Session {
       await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.lastClip = null;
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
+      if (c.info.mini && !c.info.viewOnly && newer(require('electron').app.getVersion(), c.info.version)) c.send({ op: 'update' }); // Mini-Server zieht nach dem Trennen nach
       this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input }); }; priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
       c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
       this.pushClip();
@@ -88,20 +89,45 @@ class Session {
   }
   closeChan(id) { const c = this.chans.get(id); if (!c) return; this.chans.delete(id); if (c.sock) c.sock.destroy(); }
 
-  // Mac als Video: Läuft die App dort nicht, wird sie über SSH gestartet
+  // Hilfsprogramm der App am Mac erreichen, über SSH. Läuft die App dort nicht, wird sie gestartet.
+  async macHelper(gone, what) {
+    try { await this.side(); } catch (e) { throw Object.assign(new Error(e.message), { code: 'ssh' }); } if (!this.ssh || gone()) return null;
+    const p = process.env.REMOTELINK_BILD_SOCKET || `${this.ssh.home}/Library/Application Support/RemoteLink/bild.sock`; let s = null;
+    for (let i = 0; !s && i < 8; i++) {
+      s = await this.ssh.local(p).catch(() => null); if (s || gone()) break;
+      if (i === 0) await this.ssh.exec('open -ga RemoteLink').catch(() => { throw Object.assign(new Error(`Für ${what} muss RemoteLink (ab 1.9) auch am Mac installiert sein.`), { code: 'noapp' }); }); await new Promise((r) => setTimeout(r, 1200));
+    }
+    if (gone()) { if (s) s.destroy(); return null; } if (!s) throw Object.assign(new Error(`RemoteLink antwortet am Mac nicht. Für ${what} dort mindestens Version 1.9 installieren.`), { code: 'noapp' }); return s;
+  }
+  // Mac als Video
   async openVideo(win, id, wish) {
     const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); };
     const c = { win }; this.chans.set(id, c); const gone = () => this.chans.get(id) !== c || dead();
     try {
-      try { await this.side(); } catch (e) { throw Object.assign(new Error(e.message), { code: 'ssh' }); } if (!this.ssh || gone()) return; const p = process.env.REMOTELINK_BILD_SOCKET || `${this.ssh.home}/Library/Application Support/RemoteLink/bild.sock`; let s = null;
-      for (let i = 0; !s && i < 8; i++) {
-        s = await this.ssh.local(p).catch(() => null); if (s || gone()) break;
-        if (i === 0) await this.ssh.exec('open -ga RemoteLink').catch(() => { throw Object.assign(new Error('Für flüssiges Video muss RemoteLink (ab 1.9) auch am Mac installiert sein.'), { code: 'noapp' }); }); await new Promise((r) => setTimeout(r, 1200));
-      }
-      if (!s) throw Object.assign(new Error('RemoteLink antwortet am Mac nicht. Für flüssiges Video dort mindestens Version 1.9 installieren.'), { code: 'noapp' });
-      if (gone()) { s.destroy(); return; }
+      const s = await this.macHelper(gone, 'flüssiges Video'); if (!s) return;
       c.sock = s; send('open'); s.on('data', (d) => send('data', d)); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); }); s.write(`${JSON.stringify(wish)}\n`);
     } catch (e) { this.chans.delete(id); send('fail', { code: e.code, message: e.message }); }
+  }
+
+  // --- Ton des anderen Geräts: Rahmen aus Art (0 Angaben als JSON, 1 Ton mit 16 Bit) und Daten ---
+  async openAudio(win, id, { mute, low, auto }) {
+    const old = [...this.chans].find(([, c]) => c.audio); if (old) { if (auto && old[1].win !== win) return; const o = old[1].win; this.closeChan(old[0]); if (!o.isDestroyed()) o.webContents.send('chan', old[0], 'taken'); }
+    const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); }; const c = { win, audio: true }; this.chans.set(id, c); const gone = () => this.chans.get(id) !== c || dead();
+    const end = () => { if (this.chans.get(id) === c) { this.chans.delete(id); send('close'); } };
+    try {
+      if (this.own) {
+        await this.auth(); if (gone()) return; const r = await this.reach(() => A.open(this.target(), 'audio')); if (gone()) { r.sock.destroy(); return; }
+        if (!r.info.audio) { r.sock.destroy(); throw Object.assign(new Error('Der Server auf dem anderen PC ist zu alt für Ton. Er braucht RemoteLink 1.9 oder neuer.'), { code: 'old' }); }
+        c.sock = r.sock; r.f.writeJSON({ mute: !!mute, low: !!low }); send('open'); (async () => { for (;;) send('data', await r.f.frame(1 << 20)); })().catch(() => {}).finally(() => { r.sock.destroy(); end(); });
+      } else {
+        const s = await this.macHelper(gone, 'Ton'); if (!s) return; c.sock = s; send('open'); let b = Buffer.alloc(0);
+        s.on('data', (d) => {
+          b = b.length ? Buffer.concat([b, d]) : d;
+          while (b.length >= 10 && b.length >= 10 + b.readUInt32BE(0)) { const n = 10 + b.readUInt32BE(0); const p = b.subarray(10, n); if (b[4] === 3) { const f = `${b.readUInt16BE(6)}`; if (c.fmt !== f) { c.fmt = f; send('data', Buffer.concat([Buffer.from([0]), Buffer.from(JSON.stringify({ rate: Number(f), ch: 2 }))])); } send('data', Buffer.concat([Buffer.from([1]), p])); } else if (!b[4]) send('data', Buffer.concat([Buffer.from([0]), Buffer.from(JSON.stringify({ error: p.toString() }))])); b = b.subarray(n); }
+        });
+        s.on('error', () => {}); s.on('close', end); s.write(`${JSON.stringify({ x: 0, y: 0, w: 1, h: 1, codecs: 0, audio: true })}\n`);
+      }
+    } catch (e) { if (this.chans.get(id) === c) this.chans.delete(id); send('fail', { code: e.code, message: e.message }); }
   }
 
   // --- Zwischenablage ---

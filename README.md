@@ -45,7 +45,7 @@ Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLi
 2. Passwort zweimal eingeben → **Freigabe einschalten**. Das Fenster zeigt danach die Adresse des PCs.
 3. In RemoteLink auf deinem PC wie jeden anderen Windows-PC verbinden.
 
-Bild, Maus, Tastatur, Zwischenablage und Dateiübertragung funktionieren wie beim normalen Server. Er arbeitet mit niedriger Priorität und weniger Bildern pro Sekunde, damit andere Programme Vorrang haben. Ton wird nicht übertragen. Der Mini-Server aktualisiert sich nicht selbst: neue Datei starten → **Aktualisieren**. Entfernen geht im selben Fenster.
+Bild, Maus, Tastatur, Ton, Zwischenablage und Dateiübertragung funktionieren wie beim normalen Server. Er arbeitet mit niedriger Priorität und weniger Bildern pro Sekunde, damit andere Programme Vorrang haben. Der Mini-Server sieht zweimal am Tag nach, ob es eine neue Version gibt, und baut sie ein, sobald niemand verbunden ist; dafür braucht der PC Internet. Auch eine neuere App stößt das beim Fernsteuern an. Versionen bis 1.8 können das noch nicht: einmal die neue Datei starten → **Aktualisieren**. Das geht auch später noch, wenn der PC kein Internet hat. Entfernen geht im selben Fenster.
 
 Windows 7 bekommt keine Sicherheitsupdates mehr. Solche PCs nur im eigenen Netz betreiben und nie direkt aus dem Internet erreichbar machen.
 
@@ -89,6 +89,7 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 ## Bedienung
 - Vollbild: Strg+Alt+Enter. Die Leiste erscheint, wenn die Maus den oberen Rand berührt.
 - Windows vom Mac aus: Die Tastatur wirkt wie eine PC-Tastatur, die direkt am Windows-PC steckt: Strg, Alt, AltGr, Windows-Taste, Entf und F-Tasten gehen 1:1 durch, welches Zeichen entsteht, bestimmt das dort eingestellte Layout. Auf einer Mac-Tastatur ist Cmd die Windows-Taste und Option Alt. Wer lieber mit Cmd+C kopiert, stellt unter „Optionen“ auf „Mac-Tastatur“ um. Sind Strg und Cmd in den Systemeinstellungen des Mac getauscht, erkennt RemoteLink das und tauscht sie zurück; von Hand geht es mit „Strg und Windows-Taste tauschen“. Kürzel, die macOS selbst abfängt (Cmd+Tab, Cmd+Leertaste, Strg+Pfeile), gibt es unter „Tasten“.
+- Ton: Unter „Ton“ hörst du das andere Gerät hier mit, bei Windows wahlweise nur hier (dort stumm). Die Einstellung wird je Verbindung gemerkt. Windows braucht dafür den Server ab 1.9; bei Macs läuft er wie das Video über SSH und RemoteLink ab 1.9.
 - Maus: Zusatztasten (Zurück, Vor) und das waagrechte Rad werden durchgereicht, auch wenn der Maustreiber am Mac daraus eine Wischgeste oder Cmd+[ macht. Kommt etwas nicht an, zeigt „Tasten“ → „Maus und Tasten prüfen …“, was der Mac davon meldet.
 - Bewegte Bilder: Bereiche, die sich laufend ändern (Videos, Scrollen, Fenster ziehen), kommen als Video mit bis zu 60 Bildern pro Sekunde; der Rest bleibt scharf und wird verlustfrei nachgezogen, sobald er steht. Den Codec handeln beide Seiten aus: H.265, wenn beide es in Hardware können, sonst H.264. Einstellbar unter „Optionen → Bewegte Bilder“.
 - Mac als Video: Dafür RemoteLink (ab 1.9) auch auf dem Mac installieren, bei der Verbindung SSH einschalten und am Mac einmal die Bildschirmaufnahme erlauben. Maus und Tastatur laufen weiter über Apples Bildschirmfreigabe. Ohne das bleibt es beim gewöhnlichen VNC-Bild.

@@ -13,9 +13,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - uses: LABSN/sound-ci-helpers@v1 # virtuelle Soundkarte
       - run: go test -v -run "Windows|NV12|Motion" -bench NV12 .
         working-directory: server
-        env: { VIDEOPROBE: '${{ github.workspace }}\probe.video' }
+        env: { VIDEOPROBE: '${{ github.workspace }}\probe.video', TONPROBE: '1' }
+      - name: Dasselbe mit der 32-Bit-Miniversion
+        run: go test -v -modfile mini.mod -tags mini -run "WindowsSound|Audio|Mini" .
+        working-directory: server
+        env: { TONPROBE: '1', GOTOOLCHAIN: go1.20.14, GOARCH: '386' }
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: windows-video, path: probe.video, if-no-files-found: ignore }
