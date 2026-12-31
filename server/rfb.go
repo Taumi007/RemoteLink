@@ -50,6 +50,8 @@ type screenSession struct {
 	monSet  bool
 	closed  bool
 	cursor  bool
+	flow    flow
+	video   byte // Codecs, die der Betrachter für bewegte Bereiche annimmt; 0 = aus
 	// Zeiger ist schon im Bild: Ein Fernseher ohne Maus zeigt sonst keinen an
 	noCursor bool
 }
@@ -157,6 +159,7 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 			}
 			s.mu.Lock()
 			s.want = true
+			s.flow.ack(time.Now())
 			if b[0] == 0 {
 				s.full = true
 			}
@@ -215,6 +218,14 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 				in.Wheel(int(int16(binary.BigEndian.Uint16(b[0:]))), int(int16(binary.BigEndian.Uint16(b[2:]))))
 			}
 			s.poke()
+		case 253: // eigene Erweiterung: Video für bewegte Bereiche (Codecs; 0 = aus)
+			if _, err := io.ReadFull(r, b[:1]); err != nil {
+				return err
+			}
+			s.mu.Lock()
+			s.video = b[0]
+			s.mu.Unlock()
+			s.poke()
 		case 250: // eigene Erweiterung: Monitor wechseln
 			if _, err := io.ReadFull(r, b[:1]); err != nil {
 				return err
@@ -242,9 +253,14 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 	cw, ch := w, h
 	var lossy []bool
 	var lossyAt []time.Time
+	var mo *motionMap
+	var changed []bool
+	vid := &videoOut{}
+	defer vid.close()
 	reset := func() {
 		n := ((cw + tile - 1) / tile) * ((ch + tile - 1) / tile)
 		prev, lossy, lossyAt = nil, make([]bool, n), make([]time.Time, n)
+		mo, changed = newMotion(cw, ch), make([]bool, n)
 	}
 	reset()
 	fails := 0
@@ -253,6 +269,23 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 	for {
 		s.mu.Lock()
 		want, full, q, closed, cursorOK := s.want, s.full, s.quality, s.closed, s.cursor
+		if vid.mask != s.video {
+			vid.close()
+			vid.mask, vid.failed = s.video, false
+		}
+		if vid.enc != nil && mo.on && len(s.flow.sent) > 0 {
+			// Video wartet nicht auf jede Bestätigung, sonst bestimmt die Laufzeit die Bildrate
+			want = s.flow.room(time.Now())
+			if !want {
+				s.mu.Unlock()
+				vid.congested(true, time.Now())
+				select {
+				case <-s.wake:
+				case <-time.After(8 * time.Millisecond):
+				}
+				continue
+			}
+		}
 		if s.monSet {
 			cap.Select(s.monitor)
 			s.monSet = false
@@ -284,6 +317,7 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 			binary.BigEndian.PutUint16(b[10:], uint16(ch))
 			s.mu.Lock()
 			s.want = false
+			s.flow.out(time.Now())
 			s.mu.Unlock()
 			if err := s.send(b); err != nil {
 				return err
@@ -296,13 +330,58 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 		if img, changed := cap.Cursor(); changed {
 			curImg, cursorPending = img, true
 		}
-		rects, exact := s.diff(prev, pix, cw, ch, lossy, lossyAt)
+		area, moving := rect{}, false
+		if vid.mask != 0 && prev != nil {
+			markChanged(changed, prev, pix, cw, ch)
+			mo.add(changed, cw, ch, start)
+			if mo.on {
+				area, moving = mo.area, vid.want(cw&^1, ch&^1, q)
+			} else if vid.enc != nil && time.Since(vid.last) > videoLinger {
+				vid.close()
+			}
+		}
+		// Im bewegten Bereich übernimmt das Video, die Kacheln kümmern sich um den Rest
+		var frame []byte
+		touched := false
+		rects, sharp := s.diff(prev, pix, cw, ch, lossy, lossyAt, func(tx, ty int) bool {
+			if moving && area.hasTile(tx, ty) {
+				touched = touched || changed[ty*mo.tw+tx]
+				return true
+			}
+			return false
+		})
+		if moving && touched {
+			vid.congested(false, start)
+			if frame = vid.frame(pix, cw, area, start); frame != nil {
+				for ty := area.y / tile; ty*tile < area.y+area.h; ty++ {
+					for tx := area.x / tile; tx*tile < area.x+area.w; tx++ {
+						lossy[ty*mo.tw+tx], lossyAt[ty*mo.tw+tx] = true, start
+					}
+				}
+			}
+			if frame == nil { // Encoder braucht noch ein Bild
+				copyArea(prev, pix, cw, area)
+				for ty := area.y / tile; ty*tile < area.y+area.h; ty++ {
+					for tx := area.x / tile; tx*tile < area.x+area.w; tx++ {
+						lossy[ty*mo.tw+tx], lossyAt[ty*mo.tw+tx] = true, start
+					}
+				}
+			}
+		}
 		sendCur := cursorPending && cursorOK && curImg != nil
-		if len(rects) == 0 && !sendCur {
-			wait(s.wake, interval)
+		if len(rects)+len(sharp) == 0 && !sendCur && frame == nil {
+			if mo.on {
+				wait(s.wake, 8*time.Millisecond)
+			} else {
+				wait(s.wake, interval)
+			}
 			continue
 		}
-		bufs, wasLossy := encodeAll(pix, cw, rects, exact, q)
+		bufs, wasLossy := encodeAll(pix, cw, rects, false, q)
+		if len(sharp) > 0 {
+			b, l := encodeAll(pix, cw, sharp, true, q)
+			rects, bufs, wasLossy = append(rects, sharp...), append(bufs, b...), append(wasLossy, l...)
+		}
 		now := time.Now()
 		for i, r := range rects {
 			for ty := r.y / tile; ty*tile < r.y+r.h; ty++ {
@@ -321,6 +400,9 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 		if sendCur {
 			n++
 		}
+		if frame != nil {
+			n++
+		}
 		out.Write([]byte{0, 0, byte(n >> 8), byte(n)})
 		if sendCur {
 			rectHeader(&out, rect{curImg.HotX, curImg.HotY, curImg.W, curImg.H}, -239)
@@ -328,12 +410,14 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 			out.Write(curImg.Mask)
 			cursorPending = false
 		}
+		out.Write(frame)
 		for i, r := range rects {
 			rectHeader(&out, r, 7)
 			out.Write(bufs[i])
 		}
 		s.mu.Lock()
 		s.want = false
+		s.flow.out(time.Now())
 		if full {
 			s.full = false
 		}
@@ -341,7 +425,11 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 		if err := s.send(out.Bytes()); err != nil {
 			return err
 		}
-		if d := interval - time.Since(start); d > 0 {
+		pace := interval
+		if frame != nil && vid.fast() {
+			pace = 16 * time.Millisecond
+		}
+		if d := pace - time.Since(start); d > 0 {
 			time.Sleep(d)
 		}
 	}
@@ -374,7 +462,7 @@ func rectHeader(o *bytes.Buffer, r rect, enc int32) {
 
 // diff sucht geänderte Bereiche. Ändert sich nichts, werden zuvor verlustbehaftet
 // gesendete Bereiche nach und nach gestochen scharf nachgeliefert (exact=true).
-func (s *screenSession) diff(prev, pix []byte, w, h int, lossy []bool, at []time.Time) ([]rect, bool) {
+func (s *screenSession) diff(prev, pix []byte, w, h int, lossy []bool, at []time.Time, skip func(tx, ty int) bool) (changed, sharpen []rect) {
 	tw := (w + tile - 1) / tile
 	collect := func(dirty func(tx, ty int) bool, max int) []rect {
 		var out []rect
@@ -400,6 +488,9 @@ func (s *screenSession) diff(prev, pix []byte, w, h int, lossy []bool, at []time
 		return out
 	}
 	r := collect(func(tx, ty int) bool {
+		if skip(tx, ty) {
+			return false
+		}
 		if prev == nil {
 			return true
 		}
@@ -412,14 +503,15 @@ func (s *screenSession) diff(prev, pix []byte, w, h int, lossy []bool, at []time
 		}
 		return false
 	}, 1<<30)
-	if len(r) > 0 {
-		return r, false
+	if len(r) > 6 {
+		return r, nil
 	}
+	// Wenig los: nebenbei verlustbehaftete Kacheln, die seit einer Weile stehen, scharf nachreichen
 	now := time.Now()
-	return collect(func(tx, ty int) bool {
+	return r, collect(func(tx, ty int) bool {
 		k := ty*tw + tx
-		return lossy[k] && now.Sub(at[k]) > 500*time.Millisecond
-	}, 2), true
+		return !skip(tx, ty) && lossy[k] && now.Sub(at[k]) > 500*time.Millisecond
+	}, 2)
 }
 
 func max2(a, b int) int {
@@ -562,4 +654,32 @@ func appendData(h, d []byte) []byte {
 		}
 	}
 	return append(h, d...)
+}
+
+// markChanged vergleicht zwei Bilder kachelweise, auf mehrere Kerne verteilt.
+func markChanged(out []bool, a, b []byte, w, h int) {
+	tw := (w + tile - 1) / tile
+	var wg sync.WaitGroup
+	for ty := 0; ty*tile < h; ty++ {
+		wg.Add(1)
+		go func(ty int) {
+			defer wg.Done()
+			for tx := 0; tx < tw; tx++ {
+				o0, n, c := tx*tile*4, (min(w, (tx+1)*tile)-tx*tile)*4, false
+				for y := ty * tile; y < min(h, (ty+1)*tile) && !c; y++ {
+					o := y*w*4 + o0
+					c = !bytes.Equal(a[o:o+n], b[o:o+n])
+				}
+				out[ty*tw+tx] = c
+			}
+		}(ty)
+	}
+	wg.Wait()
+}
+
+func copyArea(dst, src []byte, stride int, a rect) {
+	for y := a.y; y < a.y+a.h; y++ {
+		o := (y*stride + a.x) * 4
+		copy(dst[o:o+a.w*4], src[o:o+a.w*4])
+	}
 }

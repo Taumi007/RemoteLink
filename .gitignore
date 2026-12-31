@@ -2,3 +2,4 @@ node_modules/
 dist/
 app/server/
 *.log
+app/mac/bin/

@@ -129,7 +129,7 @@ S('init', ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return 
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
 S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember) store.put({ id: s.conn.id, password: pw }); });
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
-S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
+S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'video']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
 S('privacy', async ({ session: s, win }, on) => {

@@ -1,0 +1,30 @@
+# Schneller Test einzelner Bausteine auf echtem Windows und Mac. Veröffentlicht nichts.
+name: Bausteine
+on:
+  push:
+    branches: ['teil/**']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - run: go test -v -run "Windows|NV12|Motion" -bench NV12 .
+        working-directory: server
+        env: { VIDEOPROBE: '${{ github.workspace }}\probe.video' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-video, path: probe.video, if-no-files-found: ignore }
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node app/build/macbild.js && node app/test/macbild.js app/mac/bin/remotelink-bild probe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-video, path: 'probe.*', if-no-files-found: ignore }

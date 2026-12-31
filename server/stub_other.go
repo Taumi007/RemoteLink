@@ -102,6 +102,7 @@ func (f *fake) Cursor() (*CursorImg, bool) {
 func (f *fake) Grab() (int, int, []byte, error) {
 	f.n++
 	p := make([]byte, f.w*f.h*4)
+	defer fakeMotion(p, f)
 	for y := 0; y < f.h; y++ {
 		for x := 0; x < f.w; x++ {
 			o := (y*f.w + x) * 4
