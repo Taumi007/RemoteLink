@@ -47,11 +47,18 @@ export function scancode(code, key, clientMac, swap) {
   }
   return SCAN[code] || 0;
 }
-// Sammelt feine Radbewegungen (Bildpunkte) und gibt sie in Windows-Einheiten aus: 120 = eine Raste = 100 Bildpunkte
+// Radbewegungen in Windows-Einheiten (120 = eine Raste). Bei einer Maus mit Rasten meldet der Mac je Raste nur
+// Vielfache von 4,000244 Bildpunkten: Jede Raste zählt voll. Seitlich gibt es immer ganze Rasten, denn viele
+// Windows-Programme übergehen dort kleinere Werte; senkrecht darf es fein sein (Trackpad).
+const TICK = 4.000244140625;
 export class Wheel {
-  constructor() { this.x = 0; this.y = 0; }
+  constructor(mac) { this.mac = mac; this.x = 0; this.y = 0; }
   add(dx, dy, mode = 0) {
-    const f = (mode === 1 ? 40 : mode === 2 ? 800 : 1) * 1.2; this.x += dx * f; this.y -= dy * f; const cut = (k) => { const v = Math.abs(this[k]) < 20 ? 0 : Math.max(-32000, Math.min(32000, Math.trunc(this[k]))); this[k] -= v; return v; };
-    return [cut('x'), cut('y')];
+    const f = (mode === 1 ? 40 : mode === 2 ? 800 : 1) * 1.2; const lim = (v) => Math.max(-32000, Math.min(32000, v));
+    const notch = (d) => this.mac && mode === 0 && d !== 0 && !Number.isInteger(d) && Math.abs(d / TICK - Math.round(d / TICK)) < 1e-6 ? Math.sign(d) * 120 * Math.max(1, Math.round(Math.abs(d) / 40)) : 0;
+    let x = notch(dx); let y = -notch(dy);
+    if (!x && dx) { if (dx * this.x < 0) this.x = 0; this.x += dx * f * (this.mac ? 2.5 : 1); x = Math.trunc(this.x / 120) * 120; this.x -= x; }
+    if (!y && dy) { if (dy * this.y > 0) this.y = 0; this.y -= dy * f; y = Math.abs(this.y) < 20 ? 0 : Math.trunc(this.y); this.y -= y; }
+    return [lim(x), lim(y)];
   }
 }

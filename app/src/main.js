@@ -38,6 +38,8 @@ function openWindow(s, monitor) {
     // Strg+Alt+Enter schaltet das Vollbild um; alles andere geht an das Zielgerät
     if (i.type === 'keyDown' && i.key === 'Enter' && i.alt && (i.control || i.meta)) { e.preventDefault(); w.webContents.send('session', 'toggle-fullscreen'); }
   });
+  // Maustreiber am Mac melden „Zurück“ und „Vor“ oft als Wischgeste
+  w.on('swipe', (_, dir) => w.webContents.send('session', 'swipe', dir));
   w.on('page-title-updated', (e) => e.preventDefault());
   w.loadURL('app://ui/session.html');
 }
