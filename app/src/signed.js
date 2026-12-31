@@ -2,7 +2,7 @@
 // Unterschriebene Veröffentlichungen: „signiert.txt“ enthält in Zeile 1 die Unterschrift (Ed25519), in Zeile 2
 // „RemoteLink <Version>“ und danach die SHA-256-Werte aller Dateien. Gegenstück am Server: server/update.go
 const crypto = require('crypto'); const fs = require('fs');
-const KEY = ''; // öffentlicher Schlüssel, bei einem Wechsel mehrere mit Komma; muss gleich sein wie updateKey in update.go
+const KEY = 'KYIp4ISGuhTxqqo91D/fLUEBjSP4et5ELag1mtHIIsk='; // öffentlicher Schlüssel, bei einem Wechsel mehrere mit Komma; muss gleich sein wie updateKey in update.go
 const FILE = 'signiert.txt';
 const pub = (raw) => crypto.createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: Buffer.from(raw, 'base64').toString('base64url') }, format: 'jwk' });
 const bad = (m) => Object.assign(new Error(m), { show: m });

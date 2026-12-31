@@ -7,6 +7,12 @@ on:
 permissions:
   contents: read
 jobs:
+  schluessel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir p && echo x > p/x && node app/build/sign.js p 1.0.0
+        env: { SIGN_KEY: '${{ secrets.SIGN_KEY }}' }
   test:
     runs-on: windows-latest
     timeout-minutes: 25

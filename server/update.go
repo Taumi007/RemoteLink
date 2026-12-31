@@ -19,7 +19,7 @@ var releaseURL = "https://github.com/Taumi007/RemoteLink/releases/download/"
 
 // Öffentlicher Schlüssel, mit dem jede Veröffentlichung unterschrieben ist (bei einem Wechsel mehrere mit
 // Komma). Muss gleich sein wie KEY in app/src/signed.js.
-var updateKey = ""
+var updateKey = "KYIp4ISGuhTxqqo91D/fLUEBjSP4et5ELag1mtHIIsk="
 
 const signedFile = "signiert.txt"
 
