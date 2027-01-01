@@ -101,6 +101,7 @@ type gpuPipe struct {
 	k                              int
 	w, h                           int
 	enc                            *mfEncoder
+	test                           bool // bei Fehlern offen lassen
 }
 
 func (p *gpuPipe) close() {
@@ -122,13 +123,21 @@ func (p *gpuPipe) close() {
 // für das Testbild), w×h das Video.
 func (p *gpuPipe) open(ad com, sw, sh, w, h, fps, kbit int, mask byte, pic []byte) (err error) {
 	defer func() {
-		if err != nil {
+		if err != nil && !p.test {
 			p.close()
 		}
 	}()
 	p.w, p.h = w, h
-	if r, _, _ := pCreateDevice.Call(uintptr(ad), 0, 0, 0x820, 0, 0, 7, uintptr(unsafe.Pointer(&p.dev)), 0, uintptr(unsafe.Pointer(&p.ctx))); p.dev == 0 || p.ctx == 0 {
-		return fmt.Errorf("Grafikkarte ohne Videofunktionen: 0x%08X", uint32(r))
+	for _, flags := range []uintptr{0x820, 0x20} { // mit Videofunktionen; manche Treiber haben sie, lehnen das Kennzeichen aber ab
+		r, _, _ := pCreateDevice.Call(uintptr(ad), 0, 0, flags, 0, 0, 7, uintptr(unsafe.Pointer(&p.dev)), 0, uintptr(unsafe.Pointer(&p.ctx)))
+		if p.dev != 0 && p.ctx != 0 {
+			err = nil
+			break
+		}
+		err = fmt.Errorf("Grafikkarte nicht verwendbar: 0x%08X", uint32(r))
+	}
+	if err != nil {
+		return err
 	}
 	if mt := p.dev.query(iidMultithread); mt != 0 {
 		mt.call(5, 1)

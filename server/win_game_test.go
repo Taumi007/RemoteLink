@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,6 +52,62 @@ func TestWindowsGame(t *testing.T) {
 	if r.Err != "" || r.FPS < 5 {
 		t.Error("Analyse")
 	}
+}
+
+// Umrechnen auf der Grafikkarte, soweit der Testrechner es kann: Farben im NV12-Bild nachmessen
+func TestWindowsConvert(t *testing.T) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	windows.CoInitializeEx(0, 0)
+	ms := listMonitors()
+	ad, out, err := findOutput(pickArea(ms, "").ID)
+	if err != nil {
+		t.Skip(err)
+	}
+	out.release()
+	defer ad.release()
+	const w, h = 640, 360
+	pix := make([]byte, w*2*h*2*4)
+	for i := 0; i < len(pix); i += 4 {
+		pix[i], pix[i+1], pix[i+2], pix[i+3] = 40, 90, 200, 255
+	}
+	var p gpuPipe
+	p.test = true
+	err = p.open(ad, w*2, h*2, w, h, 60, 8000, codecH264, pix)
+	if err != nil {
+		t.Logf("kommt bis: %v", err)
+	}
+	if p.vp == 0 || p.mgr == 0 {
+		t.Skip("kein Videoprozessor")
+	}
+	s, err := p.convert()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.release()
+	d := texDesc{W: w, H: h, Mips: 1, Array: 1, Format: 103, Samples: 1, Usage: 3, CPU: 0x20000}
+	var tex com
+	if err := p.dev.try("Lesetextur", 5, uintptr(unsafe.Pointer(&d)), 0, uintptr(unsafe.Pointer(&tex))); err != nil {
+		t.Fatal(err)
+	}
+	p.ctx.call(47, uintptr(tex), uintptr(p.nv[p.k]))
+	var m struct {
+		p          uintptr
+		row, depth uint32
+	}
+	p.ctx.call(14, uintptr(tex), 0, 1, 0, uintptr(unsafe.Pointer(&m)))
+	b := unsafe.Slice((*byte)(unsafe.Pointer(m.p)), int(m.row)*h*3/2)
+	want := make([]byte, w*h*3/2)
+	toNV12(want, pix, w*2, w, h)
+	y, u, v := b[int(m.row)*100+100], b[int(m.row)*(h+50)+100], b[int(m.row)*(h+50)+101]
+	t.Logf("Y %d U %d V %d, Prozessor %d %d %d", y, u, v, want[w*100+100], want[w*h+w*50+100], want[w*h+w*50+101])
+	for i, x := range [][2]byte{{y, want[w*100+100]}, {u, want[w*h+w*50+100]}, {v, want[w*h+w*50+101]}} {
+		if d := int(x[0]) - int(x[1]); d > 3 || d < -3 {
+			t.Error("Farbe", i)
+		}
+	}
+	p.test = false
+	p.close()
 }
 
 // Nur mit PADTEST: installiert den Treiber und liest den Controller so, wie Spiele es tun (XInput).
