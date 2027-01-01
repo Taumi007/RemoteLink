@@ -11,6 +11,8 @@ RemoteLink sucht beim Start und alle 12 Stunden auf GitHub nach einer neuen Vers
 
 Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne Windows-Rückfrage: Er lädt seine neue Fassung direkt von GitHub, prüft sie und holt bei Problemen die alte zurück. Während jemand verbunden ist, wartet er. Server bis Version 1.2 brauchen dafür einmalig noch den Knopf „Aktualisieren“.
 
+Andere PCs aktualisierst du von deinem Gerät aus: Läuft dort eine ältere Version, steht in der Übersicht beim PC der Knopf „Aktualisieren“, bei mehreren auch „Alle PCs aktualisieren“. Dafür muss das Passwort gespeichert sein und dort mindestens Version 1.12 laufen. Der PC lädt und prüft das Update selbst; ist gerade jemand mit ihm verbunden, lehnt er ab. Die App dort zieht nach, sobald sie niemand benutzt.
+
 ## Einen Windows-PC freigeben
 1. Auf diesem PC RemoteLink öffnen → **Dieser PC**.
 2. Passwort festlegen (mindestens 14 Zeichen, RemoteLink schlägt auf Wunsch eines vor) → **Freigabe einschalten** → Windows-Rückfrage bestätigen.
@@ -91,12 +93,19 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 - Windows vom Mac aus: Die Tastatur wirkt wie eine PC-Tastatur, die direkt am Windows-PC steckt: Strg, Alt, AltGr, Windows-Taste, Entf und F-Tasten gehen 1:1 durch, welches Zeichen entsteht, bestimmt das dort eingestellte Layout. Auf einer Mac-Tastatur ist Cmd die Windows-Taste und Option Alt. Wer lieber mit Cmd+C kopiert, stellt unter „Optionen“ auf „Mac-Tastatur“ um. Sind Strg und Cmd in den Systemeinstellungen des Mac getauscht, erkennt RemoteLink das und tauscht sie zurück; von Hand geht es mit „Strg und Windows-Taste tauschen“. Kürzel, die macOS selbst abfängt (Cmd+Tab, Cmd+Leertaste, Strg+Pfeile), gibt es unter „Tasten“.
 - Ton: Unter „Ton“ hörst du das andere Gerät hier mit, bei Windows wahlweise nur hier (dort stumm). Die Einstellung wird je Verbindung gemerkt. Windows braucht dafür den Server ab 1.9; bei Macs läuft er wie das Video über SSH und RemoteLink ab 1.9.
 - Maus: Zusatztasten (Zurück, Vor) und das waagrechte Rad werden durchgereicht, auch wenn der Maustreiber am Mac daraus eine Wischgeste oder Cmd+[ macht. Kommt etwas nicht an, zeigt „Tasten“ → „Maus und Tasten prüfen …“, was der Mac davon meldet.
-- Bewegte Bilder: Bereiche, die sich laufend ändern (Videos, Scrollen, Fenster ziehen), kommen als Video mit bis zu 60 Bildern pro Sekunde; der Rest bleibt scharf und wird verlustfrei nachgezogen, sobald er steht. Den Codec handeln beide Seiten aus: H.265, wenn beide es in Hardware können, sonst H.264. Einstellbar unter „Optionen → Bewegte Bilder“.
+- Bewegte Bilder: Bereiche, die sich laufend ändern (Videos, Scrollen, Fenster ziehen), kommen als Video mit bis zu 60 Bildern pro Sekunde; der Rest bleibt scharf und wird verlustfrei nachgezogen, sobald er steht. Den Codec handeln beide Seiten aus: H.265, wenn beide es in Hardware können, sonst H.264. Einstellbar unter „Bild“.
 - Mac als Video: Dafür RemoteLink (ab 1.9) auch auf dem Mac installieren, bei der Verbindung SSH einschalten und am Mac einmal die Bildschirmaufnahme erlauben. Maus und Tastatur laufen weiter über Apples Bildschirmfreigabe. Ohne das bleibt es beim gewöhnlichen VNC-Bild.
 - Monitore: links in der Leiste auswählen, „+ Fenster“ öffnet einen weiteren.
 - Dateien: Knopf „Dateien“, oder Dateien aus dem Explorer/Finder auf das Fenster ziehen.
 - „Eintippen“ tippt den Text der Zwischenablage, z. B. für Passwortfelder.
 - Wirken Cmd und Option am Mac vertauscht: Optionen → „Cmd und Option vertauschen“.
+
+## Bildprofile, Spielemodus und Controller
+- Profile fassen Bildqualität, Codec und Spielemodus zusammen. Vorgegeben sind „Spielen (LAN)“, „Volle Leistung (LAN)“, „Ausgewogen (WLAN)“ und „Sparsam (VPN)“; ändern und neue anlegen kannst du unter Einstellungen → Bildprofile. Dort legst du auch den Standard fest. Jede Verbindung kann ein anderes Profil verwenden, und unter „Bild“ wechselst du es während der Sitzung oder änderst einzelne Werte nur für diesen PC.
+- Der Spielemodus (Windows-Server ab 1.12) schickt den ganzen Bildschirm ständig als Video. Auflösung, Bilder pro Sekunde, Codec und Datenrate sind einstellbar. Im Normalfall bleibt das Bild dabei auf der Grafikkarte und wird von ihrem Encoder verarbeitet (NVIDIA NVENC, AMD, Intel Quick Sync). Mehr Bilder, als der Monitor dort anzeigt, sind nicht möglich.
+- „Bild → Messwerte einblenden“ zeigt laufend, wie lange jeder Schritt dauert und was bremst. „Bild → Analyse“ misst, was Leitung, Encoder und dieses Gerät höchstens schaffen.
+- Versteckt ein Spiel den Mauszeiger, wird die Maus gefangen. Freigeben und wieder fangen: Strg+Alt+M.
+- Controller (DualSense, Xbox und andere mit üblicher Belegung) erscheinen dort im Spielemodus als Xbox-360-Controller, mit Vibration. Windows braucht dafür den freien Treiber ViGEmBus; RemoteLink fragt beim ersten Mal, ob der andere PC ihn installieren soll.
 
 ## Sicherheit
 - Zum eigenen Windows-Server ist alles verschlüsselt (TLS 1.3); beide Seiten müssen das Passwort kennen.

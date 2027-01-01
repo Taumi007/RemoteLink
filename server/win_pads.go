@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/windows"
@@ -52,6 +53,7 @@ type pads struct {
 	mu     sync.Mutex
 	h      windows.Handle
 	on     [4]uint32 // Seriennummer, 0 = nicht angesteckt
+	live   [4]atomic.Uint32
 	rumble func(int, byte, byte)
 	next   time.Time
 	wg     sync.WaitGroup
@@ -128,6 +130,7 @@ func (p *pads) plug(n int) error {
 		}
 		p.ioctl(padIO(3, 2), padMsg(8, serial))
 		padSerial.used[i], p.on[n] = true, serial
+		p.live[n].Store(serial)
 		p.wg.Add(1)
 		go p.listen(n, serial)
 		return nil
@@ -141,7 +144,11 @@ func (p *pads) listen(n int, serial uint32) {
 	for {
 		b := padMsg(12, serial)
 		if err := p.ioctl(padIO(0x200, 3), b); err != nil {
-			return
+			if p.live[n].Load() != serial {
+				return
+			}
+			time.Sleep(200 * time.Millisecond) // noch nicht bereit
+			continue
 		}
 		p.rumble(n, b[8], b[9])
 	}
@@ -168,11 +175,16 @@ func (p *pads) set(n int, s []byte) error {
 	for i := 4; i < 12; i += 2 {
 		b[8+i], b[9+i] = s[i+1], s[i]
 	}
-	return p.ioctl(padIO(0x201, 2), b)
+	err := p.ioctl(padIO(0x201, 2), b)
+	if err == windows.ERROR_BUSY { // Windows richtet den neuen Controller noch ein
+		return nil
+	}
+	return err
 }
 
 func (p *pads) unplug(n int) {
 	if p.on[n] != 0 {
+		p.live[n].Store(0)
 		p.ioctl(padIO(1, 2), padMsg(8, p.on[n]))
 		padSerial.Lock()
 		padSerial.used[p.on[n]-1] = false
