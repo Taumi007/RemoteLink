@@ -21,3 +21,16 @@ func oneMonitor(string) string         { return "" }
 func sameShape(string) bool            { return true }
 func displayPossible() bool            { return false }
 func restoreDisplay()                  {}
+func restoreVmon()                     {}
+func removeVmon()                      {}
+func vmonState() string                { return "" }
+func realMonitor() bool                { return true }
+func installVmon() error               { return errors.New("nicht in der Miniversion") }
+
+type vmonHub struct{}
+
+var vmon vmonHub
+
+func (vmonHub) hold(any, dispMode, bool) (bool, error) { return false, nil }
+func (vmonHub) free(any, bool)                         {}
+func (vmonHub) active() bool                           { return false }

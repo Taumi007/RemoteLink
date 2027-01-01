@@ -1,0 +1,55 @@
+//go:build !windows
+
+package main
+
+import (
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestVmonHold(t *testing.T) {
+	v := &vmonHub{owners: map[any]bool{}, grace: 50 * time.Millisecond}
+	m := dispMode{3440, 1440, 120}
+	t.Setenv("NOMON", "1")
+	fakeVmon = "none"
+	if on, err := v.hold(1, m, true); on || err != nil {
+		t.Fatal("ohne Treiber darf die Automatik nichts tun", on, err)
+	}
+	if _, err := v.hold(1, m, false); err == nil {
+		t.Fatal("ohne Treiber")
+	}
+	installVmon()
+	t.Setenv("NOMON", "")
+	if on, _ := v.hold(1, m, true); on {
+		t.Fatal("echter Monitor ist an")
+	}
+	t.Setenv("NOMON", "1")
+	if on, err := v.hold(1, m, true); !on || err != nil {
+		t.Fatal(on, err)
+	}
+	v.hold(2, dispMode{1920, 1080, 60}, true) // zweiter Betrachter ändert nichts
+	if l := listMonitors(); len(l) != 1 || l[0].W != 3440 {
+		t.Fatal(l)
+	}
+	v.free(1, true)
+	time.Sleep(100 * time.Millisecond)
+	if !v.active() {
+		t.Fatal("der zweite schaut noch zu")
+	}
+	v.free(2, true)
+	v.hold(3, m, true) // gleich wieder da
+	time.Sleep(100 * time.Millisecond)
+	if !v.active() {
+		t.Fatal("zu früh aus")
+	}
+	v.free(3, true)
+	time.Sleep(150 * time.Millisecond)
+	if v.active() || len(listMonitors()) != 2 {
+		t.Fatal("noch an")
+	}
+	if c := vmonConfig(m); !strings.Contains(c, "<width>3440</width><height>1440</height><refresh_rate>120<") {
+		t.Fatal(c)
+	}
+	fakeVmon = ""
+}

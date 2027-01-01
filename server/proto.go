@@ -472,7 +472,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "display": !viewOnly && displayPossible(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -573,6 +573,7 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 			display.free(c, id, true)
 		}
 	}()
+	defer vmon.free(c, true)
 	hidden := false
 	defer func() {
 		if hidden {
@@ -588,6 +589,8 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 			Mon  string `json:"monitor"`
 			W    int    `json:"w"`
 			H    int    `json:"h"`
+			Hz   int    `json:"hz"`
+			Auto bool   `json:"auto"`
 		}
 		if err := c.readJSON(&m, maxFrame); err != nil {
 			return err
@@ -627,6 +630,26 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 				r["w"], r["h"] = x.W, x.H
 			}
 			c.writeJSON(r)
+		case "vmon": // virtueller Monitor: an, aus oder mit auto nur, wenn dort kein echter an ist
+			r := map[string]any{"ev": "vmon"}
+			if m.On {
+				if _, err := vmon.hold(c, dispMode{m.W, m.H, m.Hz}, m.Auto); err != nil {
+					r["text"] = err.Error()
+				}
+			} else {
+				vmon.free(c, false)
+			}
+			r["on"] = vmon.active()
+			c.writeJSON(r)
+		case "vmon-driver": // ausdrücklich gewünscht
+			go func() {
+				r := map[string]any{"ev": "vmon-driver", "ok": true}
+				if err := installVmon(); err != nil {
+					log.Printf("Virtueller Monitor: %v", err)
+					r["ok"], r["text"] = false, err.Error()
+				}
+				c.writeJSON(r)
+			}()
 		case "pad-driver": // ausdrücklich gewünscht: Controller-Treiber einrichten
 			go func() {
 				r := map[string]any{"ev": "pad-driver", "ok": true}
@@ -759,4 +782,12 @@ func discovery(port int) {
 		}
 		pc.Close()
 	}
+}
+
+// vmonInfo: Zustand des virtuellen Monitors für die App, leer = gibt es hier nicht
+func vmonInfo(viewOnly bool) string {
+	if viewOnly {
+		return ""
+	}
+	return vmonState()
 }
