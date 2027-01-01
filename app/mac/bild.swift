@@ -310,7 +310,7 @@ final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
 //   Codec 1/2: Nummer des Bildes (4) und Bild mit Längenangaben     3: Ton wie oben
 final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   let wish: Wish, fps: Int, sound = Sound()
-  var stream: SCStream?, s: VTCompressionSession?, codec = H264, size = (0, 0)
+  var stream: SCStream?, audio: SCStream?, s: VTCompressionSession?, codec = H264, size = (0, 0)
   var last: CVPixelBuffer?, begin = 0.0, next = 0, second = -1, inside = 0, told = false, clock: DispatchSourceTimer?, shown: Set<CGWindowID> = []
   init(_ w: Wish) { wish = w; fps = w.fps == 60 ? 60 : 30 }
 
@@ -320,7 +320,23 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     shown = Set(keep.map { $0.windowID })
     return SCContentFilter(display: d, excludingApplications: apps, exceptingWindows: keep)
   }
-  func content() async throws -> SCShareableContent { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
+  // Auch verborgene Fenster: Sonst fehlt RemoteLink in der Liste, sobald es nur in der Menüleiste sitzt
+  func content() async throws -> SCShareableContent { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) }
+  // Der Ton braucht eine eigene Aufnahme: Ausgenommene Fenster würden den Ton von RemoteLink wieder hereinholen
+  func listen(_ c: SCShareableContent, _ d: SCDisplay) async throws {
+    let apps = c.applications.filter { $0.processID == wish.pid }
+    if ProcessInfo.processInfo.environment["REMOTELINK_BILD_LOG"] != nil {
+      FileHandle.standardError.write(Data("Ton ohne \(apps.map { "\($0.processID) \($0.bundleIdentifier)" }), alle: \(c.applications.map { "\($0.processID) \($0.bundleIdentifier)" })\n".utf8))
+    }
+    let f = SCStreamConfiguration()
+    f.capturesAudio = true; f.sampleRate = 48000; f.channelCount = 2
+    f.width = 16; f.height = 16; f.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+    let s = SCStream(filter: SCContentFilter(display: d, excludingApplications: apps, exceptingWindows: []), configuration: f, delegate: self)
+    try s.addStreamOutput(sound, type: .screen, sampleHandlerQueue: work)
+    try s.addStreamOutput(sound, type: .audio, sampleHandlerQueue: work)
+    try await s.startCapture()
+    audio = s
+  }
 
   func encoder(_ w: Int, _ h: Int) {
     codec = w > 4096 || h > 4096 ? HEVC : H264
@@ -360,10 +376,9 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
       f.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
       f.colorSpaceName = CGColorSpace.sRGB
       f.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
-      if wish.sound == true { f.capturesAudio = true; f.sampleRate = 48000; f.channelCount = 2 }
       let s = SCStream(filter: filter(c, d), configuration: f, delegate: self)
       try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: work)
-      if wish.sound == true { try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: work) }
+      if wish.sound == true { try await listen(c, d) }
       try await s.startCapture()
       stream = s
       // Fenster von RemoteLink, die erst später aufgehen, sollen auch zu sehen sein
@@ -377,7 +392,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   }
   func stream(_ s: SCStream, didStopWithError e: Error) { fail("Bildschirmaufnahme beendet: \(e.localizedDescription)") }
   func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
-    if type == .audio { sound.stream(s, didOutputSampleBuffer: sb, of: type); return }
     guard type == .screen, let px = sb.imageBuffer,
       let a = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
       let st = a[.status] as? Int, st == SCFrameStatus.complete.rawValue else { return }
