@@ -3,12 +3,7 @@
 # sonst wird die letzte Stelle automatisch hochgezählt (1.1.0 -> 1.1.1).
 name: Release
 on:
-  workflow_dispatch: # mit Angaben: von app/build/mac-bauen.command, wenn der Mac-Teil schon zu Hause gebaut ist
-    inputs:
-      mac: { description: 'Entwurf mit dem Mac-Teil (leer: GitHub baut ihn)', default: '' }
-      commit: { description: 'Stand, aus dem er gebaut ist', default: '' }
-      version: { description: 'Version, für die er gebaut ist', default: '' }
-      summen: { description: 'SHA-256 der Dateien', default: '' }
+  workflow_dispatch:
   push:
     branches: [main]
     paths-ignore: ['**.md']
@@ -23,13 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-      bau: ${{ steps.v.outputs.bau }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
-      - run: go vet . && go test .
-        working-directory: server
       - id: v
         run: |
           set -euo pipefail
@@ -39,24 +29,15 @@ jobs:
             want="${last%.*}.$(( ${last##*.} + 1 ))"
           fi
           echo "version=$want" | tee -a "$GITHUB_OUTPUT"
-          win='{"os":"windows-latest","cmd":"dist:win"}'; mac='{"os":"macos-latest","cmd":"dist:mac"}'
-          if [ -n "$MAC" ]; then
-            [ "$COMMIT" = "$GITHUB_SHA" ] || { echo "::error::Der Mac-Teil ist aus einem anderen Stand gebaut. Bitte noch einmal bauen."; exit 1; }
-            [ "$VERSION" = "$want" ] || { echo "::error::Der Mac-Teil ist für $VERSION gebaut, an der Reihe ist $want. Bitte noch einmal bauen."; exit 1; }
-            echo "bau=[$win]" >> "$GITHUB_OUTPUT"
-          else
-            echo "bau=[$win,$mac]" >> "$GITHUB_OUTPUT"
-          fi
         env:
-          MAC: ${{ inputs.mac }}
-          COMMIT: ${{ inputs.commit }}
-          VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ github.token }}
   build:
     needs: version
     strategy:
       matrix:
-        include: ${{ fromJSON(needs.version.outputs.bau) }}
+        include:
+          - { os: windows-latest, cmd: 'dist:win' }
+          - { os: macos-latest, cmd: 'dist:mac' }
     runs-on: ${{ matrix.os }}
     defaults: { run: { working-directory: app, shell: bash } }
     steps:
@@ -70,6 +51,9 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
       - run: npm ci
       - run: npm test
+      - run: go vet . && go test .
+        if: runner.os == 'macOS'
+        working-directory: server
       - run: npm run ${{ matrix.cmd }}
       - uses: actions/upload-artifact@v4
         with:
@@ -91,20 +75,6 @@ jobs:
         with: { path: quelle }
       - uses: actions/download-artifact@v4
         with: { path: files, merge-multiple: true }
-      - name: Mac-Teil von zu Hause holen
-        if: inputs.mac != ''
-        run: |
-          set -euo pipefail
-          printf '%s\n' "$SUMMEN" | tr ';' '\n' > summen.txt
-          diff <(sed 's/^[0-9a-f]*  //' summen.txt | sort) <(printf 'RemoteLink-Mac-%s-%s.zip\n' "$VERSION" arm64 "$VERSION" x64)
-          gh release download "$MAC" --repo "$GITHUB_REPOSITORY" --dir mac
-          (cd mac && sha256sum -c ../summen.txt)
-          mv mac/RemoteLink-Mac-*.zip files/
-        env:
-          MAC: ${{ inputs.mac }}
-          SUMMEN: ${{ inputs.summen }}
-          VERSION: ${{ needs.version.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
       - name: Unterschreiben
         run: node quelle/app/build/sign.js files "$VERSION"
         env:
@@ -119,10 +89,4 @@ jobs:
           gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "RemoteLink $VERSION${beta:+ Beta}" --generate-notes "${beta[@]}"
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          GH_TOKEN: ${{ github.token }}
-      - name: Entwurf aufräumen
-        if: inputs.mac != ''
-        run: gh release delete "$MAC" --repo "$GITHUB_REPOSITORY" --yes || true
-        env:
-          MAC: ${{ inputs.mac }}
           GH_TOKEN: ${{ github.token }}
