@@ -26,7 +26,7 @@ jobs:
       - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core && node node_modules/electron/install.js
       - run: go vet -unsafeptr=false . && go test -v -run "Windows|Display" . && go test .
         working-directory: server
-      - run: npm version 1.15.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
+      - run: npm version 1.16.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
       - name: Alte Serverfassung bauen, App still installieren
         run: |
           ssh-keygen -q -t ed25519 -N "" -f ../testkey; export SIGN_KEY="$(cat ../testkey)" SIGN_TEST=1; echo "PUB=$(node build/sign.js --public)" >> "$GITHUB_ENV"; PUB=$(node build/sign.js --public)
@@ -50,6 +50,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bilder, path: bilder, if-no-files-found: ignore }
+  aufnahme:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, macos-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults: { run: { working-directory: app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - if: runner.os == 'Windows'
+        uses: LABSN/sound-ci-helpers@v1
+      - run: npm ci && node node_modules/electron/install.js && npx electron test/aufnahme-echt.js ../aufnahme
   windows11: # echtes Windows 11 (ARM): nur dort gibt es den Xbox-Treiber für Controller
     runs-on: windows-11-arm
     timeout-minutes: 10

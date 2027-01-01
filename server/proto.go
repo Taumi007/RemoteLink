@@ -495,14 +495,14 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	var who *visitor
 	may := newRights(!viewOnly)
 	switch h.Type {
-	case "screen", "control", "audio", "game", "bench", "files", "voice":
+	case "screen", "control", "audio", "game", "bench", "files", "voice", "cam":
 		v, leave := s.people.enter(host, h.Name, h.SID, h.Type, raw, !viewOnly)
 		defer leave()
 		who, may = v, v.rights
 		viewOnly = may.look()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "talk": !mini, "rights": may.info(), "safeMode": !mini && !viewOnly && isService(), "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "talk": !mini, "cam": !mini, "rec": !mini, "rights": may.info(), "safeMode": !mini && !viewOnly && isService(), "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -547,7 +547,9 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			err = s.remoteUpdate(c, h.Beta)
 		}
 	case "voice":
-		err = s.people.serveVoice(c, who)
+		err = s.people.serveTalk(c, who, voiceKind, voiceMax)
+	case "cam":
+		err = s.people.serveTalk(c, who, camKind, camMax)
 	case "files":
 		if !may.files.Load() {
 			c.writeJSON(map[string]any{"ok": false, "error": "Dateien sind für diese Sitzung am anderen PC nicht erlaubt."})
@@ -618,17 +620,18 @@ func (s *Server) serveControl(c *frameConn, who *visitor, byPassword bool) error
 	}()
 	for {
 		var m struct {
-			Op   string  `json:"op"`
-			Key  []byte  `json:"key"`
-			Text string  `json:"text"`
-			On   bool    `json:"on"`
-			Mon  string  `json:"monitor"`
-			W    int     `json:"w"`
-			H    int     `json:"h"`
-			Hz   int     `json:"hz"`
-			Auto bool    `json:"auto"`
-			Safe bool    `json:"safe"`
-			Draw drawing `json:"draw"`
+			Op   string          `json:"op"`
+			Key  []byte          `json:"key"`
+			Text string          `json:"text"`
+			On   bool            `json:"on"`
+			Mon  string          `json:"monitor"`
+			W    int             `json:"w"`
+			H    int             `json:"h"`
+			Hz   int             `json:"hz"`
+			Auto bool            `json:"auto"`
+			Safe bool            `json:"safe"`
+			Rec  json.RawMessage `json:"rec"`
+			Draw drawing         `json:"draw"`
 		}
 		if err := c.readJSON(&m, maxFrame); err != nil {
 			return err
@@ -639,6 +642,9 @@ func (s *Server) serveControl(c *frameConn, who *visitor, byPassword bool) error
 			continue
 		case "call":
 			s.people.callFrom(who, m.On)
+			continue
+		case "rec":
+			s.people.recFrom(who, m.Rec)
 			continue
 		case "draw":
 			s.people.draw(who, &m.Draw)

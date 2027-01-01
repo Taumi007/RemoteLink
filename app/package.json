@@ -1,12 +1,12 @@
 {
   "name": "remotelink",
-  "version": "1.15.0",
+  "version": "1.16.0",
   "beta": true,
   "description": "Fernsteuerung für Windows-PCs und Macs im lokalen Netz",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/keymap.mjs && node test/sound.mjs && node test/sps.mjs && node test/stat.mjs && node test/unit.js && node test/macupdate.js && node test/signed.js && node test/airplay.mjs",
+    "test": "node test/keymap.mjs && node test/sound.mjs && node test/sps.mjs && node test/stat.mjs && node test/unit.js && node test/duo.js && node test/macupdate.js && node test/signed.js && node test/airplay.mjs",
     "server": "node build/server.js",
     "dist:win": "npm run server && electron-builder --win --publish never",
     "dist:mac": "node build/macbild.js && electron-builder --mac --publish never"
@@ -122,7 +122,8 @@
         "NSBonjourServices": [
           "_rfb._tcp"
         ],
-        "NSMicrophoneUsageDescription": "Zum Sprechen während einer Sitzung, nur wenn du einen Anruf startest oder annimmst."
+        "NSMicrophoneUsageDescription": "Zum Sprechen während einer Sitzung und für Aufnahmen, nur wenn du sie startest oder annimmst.",
+        "NSCameraUsageDescription": "Für Videochat und Aufnahmen, nur wenn du die Kamera dafür einschaltest."
       }
     },
     "protocols": [

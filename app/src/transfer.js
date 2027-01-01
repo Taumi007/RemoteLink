@@ -15,8 +15,8 @@ class Transfers {
   add(job) {
     const j = { id: ++this.n, state: 'wartet', done: 0, total: 0, name: '', ...job }; this.jobs.push(j); this.push(j); this.run(); return j.id;
   }
-  push(j) { this.notify({ id: j.id, kind: j.kind, name: j.name, state: j.state, done: j.done, total: j.total, error: j.error, target: j.kind === 'down' ? j.result : undefined }); }
-  cancel(id) { const j = this.jobs.find((x) => x.id === id); if (j && ['wartet', 'läuft'].includes(j.state)) { j.cancelled = true; if (j.state === 'wartet') { j.state = 'abgebrochen'; this.push(j); } } }
+  push(j) { if (j.tell && j.total) j.tell(Math.floor(j.done / j.total * 100)); this.notify({ id: j.id, kind: j.kind, name: j.name, state: j.state, done: j.done, total: j.total, error: j.error, target: j.kind === 'down' ? j.result : undefined }); }
+  cancel(id) { const j = this.jobs.find((x) => x.id === id); if (j && ['wartet', 'läuft'].includes(j.state)) { j.cancelled = true; if (j.state === 'wartet') { j.state = 'abgebrochen'; this.push(j); if (j.over) j.over(j); } } }
   async run() {
     if (this.running) return; this.running = true;
     try {
@@ -27,7 +27,7 @@ class Transfers {
           if (!this.fs || this.fs.closed) this.fs = await this.connect();
           await (j.kind === 'up' ? this.up(j) : this.down(j)); j.state = 'fertig';
         } catch (e) { j.state = j.cancelled ? 'abgebrochen' : 'fehler'; j.error = e.message; }
-        this.push(j);
+        this.push(j); if (j.over) j.over(j);
       }
     } finally { this.running = false; if (this.fs) { this.fs.close(); this.fs = null; } }
   }

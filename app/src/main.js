@@ -4,7 +4,7 @@ const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const A = require('./link'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const macswap = require('./macswap'); const ui = require('./ui'); const features = require('./features'); const P = require('./profiles'); const crypto = require('crypto'); const tray = require('./tray'); const panel = require('./panel');
+const store = require('./store'); const A = require('./link'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const macswap = require('./macswap'); const ui = require('./ui'); const features = require('./features'); const P = require('./profiles'); const crypto = require('crypto'); const tray = require('./tray'); const panel = require('./panel'); const record = require('./record');
 const invite = require('./invite'); const follow = require('./follow'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
@@ -139,15 +139,23 @@ T('tv-start', async ({ displays, monitor }) => { await source.ensure().catch(() 
 T('open-home', () => { tray.hide(); showHome(); });
 H('tv-link', async ({ monitor }) => { await source.ensure().catch(() => {}); clipboard.writeText(await cast.link({ monitor })); }); H('tv-links-stop', () => cast.stopLinks());
 T('tv-pin', (id, code) => cast.pin(String(id), code)); H('tv-log', () => { const t = cast.airLog(); if (!t) throw new Error('Es gibt noch kein Protokoll. Versuche zuerst, das Bild per AirPlay zu zeigen.'); clipboard.writeText(t); });
-H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(id)); let closed = false; app.on('before-quit', (e) => { if (closed || !cast.direct()) return; e.preventDefault(); closed = true; Promise.race([cast.closeAll(), new Promise((r) => setTimeout(r, 4000))]).catch(() => {}).finally(() => app.quit()); });
+H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(id)); let closed = false; app.on('before-quit', (e) => { if (closed || !(cast.direct() || record.active())) return; e.preventDefault(); closed = true; Promise.race([Promise.all([cast.direct() && cast.closeAll(), record.active() && stopRec()]), new Promise((r) => setTimeout(r, 9000))]).catch(() => {}).finally(() => app.quit()); });
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 G('panel-init', () => panel.init()); G('panel-end', (id, min) => panel.end(id, min)); G('panel-unbar', (h) => panel.unbar(h)); G('panel-rights', (id, r) => panel.rights(id, r)); G('panel-chat', (id, t) => panel.chat(id, t)); G('panel-fold', (v) => panel.fold(v)); G('panel-hide', () => panel.hide());
-G('panel-call', async (id, on) => { if (on) await micOk(); panel.call(id, on); }); ipcMain.on('panel-voice', (e, id, d) => { if (panel.isPanel(e.sender)) panel.voice(id, d); }); handle('over-empty', (e) => panel.isOver(e.sender) && e.sender, (wc) => panel.drawn(wc));
+G('panel-call', async (id, on) => { if (on) await micOk(); panel.call(id, on); }); ipcMain.on('panel-voice', (e, id, d, kind) => { if (panel.isPanel(e.sender)) panel.voice(id, d, kind); });
+// Gemeinsam aufnehmen: am gesteuerten PC, in der Sitzung und am kleinen Hinweis
+const stopRec = async () => { const d = [panel.duo, ...[...sessions.values()].map((s) => s.duoO)].find((x) => x && x.busy); if (d) await d.stop(); else await record.stop(); };
+const P2 = (ch, fn) => handle(ch, (e) => panel.isPanel(e.sender) && e, fn); P2('panel-rec-ask', (_, id, p, d) => panel.ask(id, p, d)); P2('panel-rec-accept', (_, w, d) => panel.accept(w, d)); P2('panel-rec-cancel', () => panel.duo.quit()); P2('panel-rec-stop', () => panel.duo.stop()); P2('panel-rec-close', () => panel.duo.close()); P2('panel-rec-folder', () => shell.openPath(record.dir())); P2('panel-rec-displays', () => record.displays()); P2('panel-grow', (_, v) => panel.grow(v));
+S('rec-ask', ({ session: s }, p, d) => s.duo.ask(p, d)); S('rec-accept', ({ session: s }, w, d) => s.duo.accept(w, d)); S('rec-cancel', ({ session: s }) => s.duo.quit()); S('rec-close', ({ session: s }) => s.duo.close()); S('rec-folder', () => shell.openPath(record.dir())); S('rec-displays', () => record.displays());
+handle('rec-status', (e) => record.isTag(e.sender), () => record.status()); handle('rec-stop', (e) => record.isTag(e.sender) || winInfo.has(e.sender.id), () => stopRec());
+// Die Kamera geht nur auf, wenn sie im Gespräch eingeschaltet wurde
+const camOk = new Set(); const camera = async (wc) => { if (isMac && !await require('electron').systemPreferences.askForMediaAccess('camera').catch(() => false)) throw new Error('RemoteLink darf die Kamera nicht benutzen. Erlaube es in den Systemeinstellungen unter „Datenschutz & Sicherheit“.'); camOk.add(wc.id); setTimeout(() => camOk.delete(wc.id), 15000); };
+P2('panel-cam', async (e) => { await panel.gate(); await camera(e.sender); }); S('cam', ({ win }) => camera(win.webContents)); handle('over-empty', (e) => panel.isOver(e.sender) && e.sender, (wc) => panel.drawn(wc));
 // macOS fragt beim ersten Mal selbst nach; ohne Mikrofon kann man trotzdem zuhören
 const micOk = async () => { if (isMac) await require('electron').systemPreferences.askForMediaAccess('microphone').catch(() => false); };
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { profiles: { list: P.all(store.settings()), std: P.standard(store.settings()) }, conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, together: s.together(), vmon: s.vmonNow, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
+S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { profiles: { list: P.all(store.settings()), std: P.standard(store.settings()) }, conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, together: s.together(), rec: s.duoO ? s.duoO.view() : null, vmon: s.vmonNow, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
 S('trust-key', ({ session: s }) => { s.trust = true; }); S('plain-vnc', ({ session: s }) => { s.plain = true; }); S('new-password', ({ session: s }, pw) => s.changePassword(pw)); S('copy-text', (_, t) => clipboard.writeText(String(t))); S('password-later', ({ session: s }) => { const t = Date.now() + 7 * 864e5; s.conn.pwLater = t; store.patch(s.conn.id, { pwLater: t }); });
 S('pc-swap', (_, on) => { store.setSettings({ pcSwap: !!on }); });
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
@@ -178,7 +186,7 @@ S('vmon', async ({ session: s, win }, on) => {
   }
   await s.vmonSet(!!on, screenOf(win)); return true;
 });
-S('chat', ({ session: s }, t) => s.tell({ op: 'chat', text: String(t).slice(0, 2000) })); S('call', async ({ session: s }, on) => { if (on) await micOk(); s.tell({ op: 'call', on: !!on }); }); S('voice-open', ({ session: s, win }, id) => { s.openVoice(win, String(id)); });
+S('chat', ({ session: s }, t) => s.tell({ op: 'chat', text: String(t).slice(0, 2000) })); S('call', async ({ session: s }, on) => { if (on) await micOk(); s.tell({ op: 'call', on: !!on }); }); S('voice-open', ({ session: s, win }, id, kind) => { s.openTalk(win, String(id), kind === 'cam' ? 'cam' : 'voice'); });
 S('draw', ({ session: s }, d) => s.tell({ op: 'draw', draw: { monitor: String(d.monitor || '').slice(0, 64), kind: String(d.kind), n: d.n | 0, col: d.col | 0, keep: !!d.keep, pts: d.pts } }));
 S('restart', async ({ session: s, win }, safe) => {
   const r = await dialog.showMessageBox(win, { type: 'warning', message: safe ? 'Anderen PC im abgesicherten Modus neu starten?' : 'Anderen PC neu starten?', detail: `Nicht gespeicherte Arbeit geht dort verloren. RemoteLink verbindet sich von selbst wieder, sobald der PC bereit ist.${safe ? '\n\nDer PC startet einmal im abgesicherten Modus mit Netzwerk, der Start danach ist wieder ein normaler. Ist der PC nur über WLAN oder ein VPN-Programm verbunden, kommt er so vielleicht nicht ins Netz. Dann hilft nur, ihn vor Ort neu zu starten.' : ''}`, buttons: ['Neu starten', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true });
@@ -222,7 +230,7 @@ ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); cons
 ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.win.webContents === e.sender) i.session.closeChan(id); });
 
 app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
-const idleApp = () => !sessions.size && !source.active() && !macbild.active() && !cast.busy() && !panel.active() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
+const idleApp = () => !sessions.size && !source.active() && !record.active() && !macbild.active() && !cast.busy() && !panel.active() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
 // Von einem anderen Gerät angestoßen: auch dann aktualisieren, wenn hier nur „Bescheid geben“ eingestellt ist
 const pullUpdate = (argv) => updater.background(idleApp, () => store.setSettings({ startHidden: !home || !home.isVisible() }), argv.includes('--beta')).then(() => { if (!home && !tray.active() && updater.get().state !== 'ready') setTimeout(() => { if (!home && !tray.active() && !sessions.size) app.quit(); }, 60000); }).catch(logErr);
 app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else if (argv.includes('--panel')) panel.ensure(); else if (argv.includes('--aktualisieren')) pullUpdate(argv); else if (linkIn(argv)) joinArgs(argv); else showHome(); }); app.on('activate', showHome);
@@ -233,11 +241,12 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = store.settings().theme;
   Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null);
   const allowed = ['fullscreen', 'keyboardLock', 'pointerLock'];
-  // Mikrofon nur für Gespräche, nie die Kamera
+  // Mikrofon nur für Gespräche, die Kamera nur kurz nach dem Einschalten
   const talks = (wc) => !!wc && (winInfo.has(wc.id) || panel.isPanel(wc));
-  session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) => cb(allowed.includes(p) || (p === 'media' && talks(wc) && (d.mediaTypes || []).every((x) => x === 'audio'))));
-  session.defaultSession.setPermissionCheckHandler((wc, p, _, d) => allowed.includes(p) || (p === 'media' && talks(wc) && d.mediaType === 'audio'));
+  session.defaultSession.setPermissionRequestHandler((wc, p, cb, d) => cb(allowed.includes(p) || (p === 'media' && talks(wc) && (d.mediaTypes || []).every((x) => x === 'audio' || (x === 'video' && camOk.has(wc.id))))));
+  session.defaultSession.setPermissionCheckHandler((wc, p, _, d) => allowed.includes(p) || (p === 'media' && talks(wc) && (d.mediaType === 'audio' || (d.mediaType === 'video' && camOk.has(wc.id)))));
   ui.serve(session.defaultSession); source.init(); macbild.serve(logErr); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
+  record.start({ bg, webPreferences, changed: (s) => tray.recording(s.state === 'läuft' ? () => stopRec().catch(logErr) : null) });
   panel.start({ bg, icon, webPreferences, error: (t) => { if (home) home.webContents.send('home', 'panel-error', t); }, changed: (s) => { tray.people(s.list, (id) => { try { panel.end(id, 0); } catch (e) { logErr(e); } }); if (home) home.webContents.send('home', 'people', s); } });
   const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
   if (process.argv.includes('--panel')) { startTray(); setTimeout(() => { if (!tray.active() && !BrowserWindow.getAllWindows().length) app.quit(); }, 60000); } else if (process.argv.includes('--aktualisieren')) { startTray(); pullUpdate(process.argv); } else if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }

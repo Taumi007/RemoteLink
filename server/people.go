@@ -148,7 +148,7 @@ type visitor struct {
 	gone       *time.Timer
 	call       string // leer, in = Besuch möchte sprechen, out = der PC möchte sprechen, on
 	callT      *time.Timer
-	voice      *frameConn
+	voice, cam *frameConn
 	drawErr    time.Time
 	chatAt     time.Time
 	chatN      int
@@ -497,6 +497,10 @@ func (p *people) hangup(v *visitor) {
 		v.voice.Close()
 		v.voice = nil
 	}
+	if v.cam != nil {
+		v.cam.Close()
+		v.cam = nil
+	}
 	if v.call != "" {
 		p.setCall(v, "")
 	}
@@ -547,40 +551,90 @@ func (p *people) callHere(v *visitor, c *frameConn, on bool) error {
 	return nil
 }
 
-// serveVoice reicht den Ton des Besuchs an die App weiter. Der Ton ist fertig kodiert.
-func (p *people) serveVoice(c *frameConn, v *visitor) error {
+// Kanäle eines Gesprächs: Art im Rahmen zur App, größter Rahmen, Platz in der Warteschlange
+const (
+	voiceKind, voiceMax = 1, 8 << 10
+	camKind, camMax     = 2, 512 << 10
+)
+
+func (v *visitor) slot(kind byte) **frameConn {
+	if kind == camKind {
+		return &v.cam
+	}
+	return &v.voice
+}
+
+// serveTalk reicht Ton oder Webcam des Besuchs an die App weiter. Beides ist fertig kodiert.
+func (p *people) serveTalk(c *frameConn, v *visitor, kind byte, most int) error {
+	slot := v.slot(kind)
 	p.mu.Lock()
 	if v.call != "on" {
 		p.mu.Unlock()
 		return errors.New("kein Gespräch")
 	}
-	if v.voice != nil {
-		v.voice.Close()
+	if *slot != nil {
+		(*slot).Close()
 	}
 	defer c.startQueue(64)()
-	v.voice = c
+	*slot = c
 	p.mu.Unlock()
 	defer func() {
 		p.mu.Lock()
-		if v.voice == c {
-			v.voice = nil
+		if *slot == c {
+			*slot = nil
 		}
 		p.mu.Unlock()
 	}()
 	for {
-		b, err := c.readFrame(8 << 10)
+		b, err := c.readFrame(most)
 		if err != nil {
 			return err
 		}
 		p.mu.Lock()
-		if v.call == "on" && v.voice == c && p.panels[p.talker] {
+		if v.call == "on" && *slot == c && p.panels[p.talker] {
 			h := make([]byte, 5, 5+len(b))
-			h[0] = 1
+			h[0] = kind
 			binary.BigEndian.PutUint32(h[1:], uint32(v.id))
 			p.talker.offer(append(h, b...))
 		}
 		p.mu.Unlock()
 	}
+}
+
+// recFrom: Absprache einer gemeinsamen Aufnahme. Der Server reicht sie nur weiter; aufgenommen wird auf
+// jedem Gerät für sich, und am PC erst, wenn dort jemand zustimmt.
+func (p *people) recFrom(v *visitor, rec json.RawMessage) {
+	if len(rec) == 0 || len(rec) > 16<<10 {
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"ev": "rec", "id": v.id, "name": v.name, "rec": rec})
+	p.mu.Lock()
+	n := len(p.panels)
+	p.toPanels(b)
+	p.mu.Unlock()
+	if n > 0 {
+		return
+	}
+	go func() {
+		err := p.need()
+		for i := 0; err == nil && i < 100; i++ { // die App startet gerade
+			time.Sleep(200 * time.Millisecond)
+			p.mu.Lock()
+			if n = len(p.panels); n > 0 {
+				p.toPanels(b)
+			}
+			p.mu.Unlock()
+			if n > 0 {
+				return
+			}
+		}
+		if err == nil {
+			err = errors.New("RemoteLink antwortet dort nicht.")
+		}
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		v.tell(map[string]any{"ev": "rec", "rec": map[string]any{"k": "no", "text": "Gemeinsam aufnehmen geht gerade nicht: " + err.Error()}})
+	}()
 }
 
 // ---- Zeigen und Zeichnen ----
@@ -690,14 +744,16 @@ func (p *people) servePanel(c *frameConn) error {
 		}
 	}()
 	for {
-		b, err := c.readFrame(1 << 16)
+		b, err := c.readFrame(1 << 20)
 		if err != nil {
 			return err
 		}
-		if len(b) > 5 && b[0] == 1 { // Ton
+		if len(b) > 5 && (b[0] == voiceKind || b[0] == camKind) {
 			p.mu.Lock()
-			if v := p.find(int(binary.BigEndian.Uint32(b[1:]))); v != nil && v.call == "on" && v.voice != nil && p.talker == c {
-				v.voice.offer(b[5:])
+			if v := p.find(int(binary.BigEndian.Uint32(b[1:]))); v != nil && v.call == "on" && p.talker == c {
+				if to := *v.slot(b[0]); to != nil {
+					to.offer(b[5:])
+				}
 			}
 			p.mu.Unlock()
 			continue
@@ -707,9 +763,11 @@ func (p *people) servePanel(c *frameConn) error {
 			ID                   int    `json:"id"`
 			Minutes              int    `json:"minutes"`
 			Control, Files, Clip bool
-			On                   bool   `json:"on"`
-			Text                 string `json:"text"`
-			Host                 string `json:"host"`
+			On                   bool            `json:"on"`
+			Text                 string          `json:"text"`
+			Host                 string          `json:"host"`
+			N                    int             `json:"n"`
+			Rec                  json.RawMessage `json:"rec"`
 		}
 		if json.Unmarshal(b, &m) != nil {
 			continue
@@ -718,6 +776,9 @@ func (p *people) servePanel(c *frameConn) error {
 		err = nil
 		v := p.find(m.ID)
 		switch {
+		case m.Op == "gate": // Kamera, Mikrofon, Aufnahme: sitzt wirklich jemand davor?
+			j, _ := json.Marshal(map[string]any{"ev": "gate", "n": m.N, "ok": !touched()})
+			c.queue(j)
 		case m.Op == "unbar":
 			if touched() {
 				err = errRemote
@@ -735,6 +796,8 @@ func (p *people) servePanel(c *frameConn) error {
 			p.publish()
 		case m.Op == "chat":
 			err = p.say(v, true, m.Text)
+		case m.Op == "rec" && len(m.Rec) > 0:
+			v.tell(map[string]any{"ev": "rec", "rec": m.Rec})
 		case m.Op == "call":
 			err = p.callHere(v, c, m.On)
 			p.publish()

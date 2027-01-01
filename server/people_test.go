@@ -133,14 +133,14 @@ func TestPeople(t *testing.T) {
 
 	// Sprechen: erst nach dem Annehmen fließt Ton
 	vo, voFar := pipeConn(t)
-	if p.serveVoice(vo, v) == nil {
+	if p.serveTalk(vo, v, voiceKind, voiceMax) == nil {
 		t.Fatal("Ton ohne Gespräch")
 	}
 	p.callFrom(v, true)
 	await(t, app, "people", func(m map[string]any) bool { return m["list"].([]any)[0].(map[string]any)["call"] == "in" })
 	app.writeJSON(map[string]any{"op": "call", "id": id, "on": true})
 	await(t, far, "call", func(m map[string]any) bool { return m["state"] == "on" })
-	go p.serveVoice(vo, v)
+	go p.serveTalk(vo, v, voiceKind, voiceMax)
 	voFar.writeFrame([]byte{9, 8, 7})
 	app.SetReadDeadline(time.Now().Add(3 * time.Second))
 	var b []byte
@@ -158,6 +158,25 @@ func TestPeople(t *testing.T) {
 	voFar.SetReadDeadline(time.Now().Add(3 * time.Second))
 	if g, err := voFar.readFrame(99); err != nil || string(g) != "\x09\x08\x01" {
 		t.Fatal(g, err)
+	}
+
+	// Aufnahme absprechen, und die Frage, ob jemand davor sitzt
+	p.recFrom(v, json.RawMessage(`{"k":"ask"}`))
+	if m = await(t, app, "rec", nil); m["rec"].(map[string]any)["k"] != "ask" {
+		t.Fatal(m)
+	}
+	app.writeJSON(map[string]any{"op": "rec", "id": id, "rec": map[string]any{"k": "yes"}})
+	if m = await(t, far, "rec", nil); m["rec"].(map[string]any)["k"] != "yes" {
+		t.Fatal(m)
+	}
+	for _, far := range []bool{true, false} {
+		if remoteTouch.Store(0); far {
+			touch()
+		}
+		app.writeJSON(map[string]any{"op": "gate", "n": 5})
+		if m = await(t, app, "gate", nil); m["ok"] == far || m["n"] != 5.0 {
+			t.Fatal(m)
+		}
 	}
 
 	// Beenden mit Sperre

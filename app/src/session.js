@@ -1,7 +1,7 @@
 'use strict';
 const { linkSpeed } = require('./linkspeed');
 const { clipboard, dialog } = require('electron'); const { randomUUID } = require('crypto');
-const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow'); const { newer } = require('./updater');
+const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow'); const { newer } = require('./updater'); const { Duo } = require('./duo');
 
 const norm = (t) => t.replace(/\r\n/g, '\n');
 
@@ -61,14 +61,19 @@ class Session {
     if (!r.ok) { this.next = ''; store.setNext(this.conn.id, ''); throw new Error(r.text); } this.adopt(pw); this.weak = false;
   }
   // Chat, Sprechen, Zeigen und Neustart gibt es mit Windows-PCs ab 1.15
-  together() { const i = this.ctl && !this.ctl.sock.destroyed && this.ctl.info; return i && i.talk ? { rights: i.rights, safe: !!i.safeMode } : null; }
+  together() { const i = this.ctl && !this.ctl.sock.destroyed && this.ctl.info; return i && i.talk ? { cam: !!i.cam, rec: !!i.rec, rights: i.rights, safe: !!i.safeMode } : null; }
   tell(msg) { if (!this.together()) throw new Error('Die Verbindung ist gerade unterbrochen.'); this.ctl.send(msg); }
   async restart(safe) { const r = await this.order({ op: 'restart', safe }, 60000); if (!r.ok) throw new Error(r.text); }
-  async openVoice(win, id) {
+  // Aufnahme beider Geräte; holen und bringen kann nur diese Seite
+  get duo() {
+    if (!this.duoO) this.duoO = new Duo({ send: (rec) => this.tell({ op: 'rec', rec }), changed: (v) => this.emit('rec', v), move: (here, list, dir, tell) => new Promise((res, rej) => {
+      const over = (j) => (j.state === 'fertig' ? res() : rej(new Error(j.error || 'Abgebrochen.'))); this.transfers.add(here ? { kind: 'down', files: list, dir, tell, over, all: { do: 'both' } } : { kind: 'up', files: list.map((f) => f.path), dir, tell, over, all: { do: 'both' } }); }) }); return this.duoO;
+  }
+  async openTalk(win, id, kind) {
     const c = { win }; this.chans.set(id, c); const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); }; const end = () => { if (this.chans.get(id) === c) { this.chans.delete(id); send('close'); } };
     try {
-      const r = await A.open(this.target(), 'voice'); if (this.chans.get(id) !== c || dead()) { r.sock.destroy(); return; }
-      c.sock = r.sock; c.send = (d) => { if (r.sock.writableLength < 1 << 18) r.f.write(d); }; send('open'); (async () => { for (;;) send('data', await r.f.frame(1 << 16)); })().catch(() => {}).finally(() => { r.sock.destroy(); end(); });
+      const r = await A.open(this.target(), kind); if (this.chans.get(id) !== c || dead()) { r.sock.destroy(); return; }
+      c.sock = r.sock; c.send = (d) => { if (r.sock.writableLength < (kind === 'cam' ? 1 << 20 : 1 << 18)) r.f.write(d); }; send('open'); (async () => { for (;;) send('data', await r.f.frame(1 << 20)); })().catch(() => {}).finally(() => { r.sock.destroy(); end(); });
     } catch (e) { if (this.chans.get(id) === c) this.chans.delete(id); send('fail', { message: e.message }); }
   }
   keep() { if (this.at && follow.remember(this.conn, this.at) && this.onMoved) this.onMoved(); }
@@ -95,7 +100,7 @@ class Session {
       this.info = c.info; this.setMonitors(c.monitors);
       if (c.info.mini && !c.info.viewOnly && newer(require('electron').app.getVersion(), c.info.version)) c.send({ op: 'update' }); // Mini-Server zieht nach dem Trennen nach
       this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input, display: !!c.info.display }); }; this.emit('setpw', { can: !!c.info.setpw, store: store.canEncrypt(), weak: !!c.info.setpw && [...(this.password || '')].length < 14 && !((this.conn.pwLater || 0) > Date.now()) }); priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
-      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); this.emit('together', this.together()); c.on('close', () => { if (this.ctl === c) this.emit('together', null); }); c.on('rights', (m) => { c.info.rights = m; this.emit('rights', m); }); for (const ev of ['chat', 'call', 'ended']) c.on(ev, (m) => this.emit(ev, m)); c.on('display', (m) => this.emit('display', m)); c.on('vmon', (m) => { if (this.ctl !== c) return; if (m.text) this.emit('notice', m.text); this.vmonState(!!m.on); }); this.vmonStart(c); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
+      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); this.emit('together', this.together()); c.on('close', () => { if (this.ctl === c) { this.emit('together', null); if (this.duoO) this.duoO.link(false); } }); c.on('rec', (m) => this.duo.on(m.rec)); if (this.duoO) this.duoO.link(true); c.on('rights', (m) => { c.info.rights = m; this.emit('rights', m); }); for (const ev of ['chat', 'call', 'ended']) c.on(ev, (m) => this.emit(ev, m)); c.on('display', (m) => this.emit('display', m)); c.on('vmon', (m) => { if (this.ctl !== c) return; if (m.text) this.emit('notice', m.text); this.vmonState(!!m.on); }); this.vmonStart(c); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
       this.pushClip();
     } else if (this.conn.ssh) {
       if (this.ssh && !this.ssh.closed) return;
@@ -232,10 +237,10 @@ class Session {
     return { do: ['both', 'replace', 'skip'][r.response], all: r.checkboxChecked };
   }
   close() {
-    if (this.closing) return; this.closing = true; if (this.askSock) this.askSock.destroy(); clearInterval(this.poll);
+    if (this.closing) return; this.closing = true; if (this.askSock) this.askSock.destroy(); clearInterval(this.poll); const rec = this.duoO && this.duoO.busy; if (rec) this.duoO.cancel('Die Verbindung wurde beendet.'); // auch der andere PC soll aufhören
     for (const j of this.transfers.jobs) this.transfers.cancel(j.id);
     for (const id of [...this.chans.keys()]) this.closeChan(id);
-    for (const x of [this.ctl, this.ssh, this.fs]) if (x) x.close();
+    for (const x of [this.ssh, this.fs]) if (x) x.close(); const c = this.ctl; if (c) { if (rec) setTimeout(() => c.close(), 400); else c.close(); }
     this.onEnd(this);
   }
 }
