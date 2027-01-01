@@ -24,7 +24,7 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
       - run: npm ci && npm test && node test/win-mdns.js && npm install --no-save playwright-core && node node_modules/electron/install.js
-      - run: go vet -unsafeptr=false . && PADTEST=1 go test -v -run Windows . && go test .
+      - run: go vet -unsafeptr=false . && go test -v -run Windows . && go test .
         working-directory: server
       - run: npm version 1.12.0 --no-git-tag-version --allow-same-version && npm run server && npx electron-builder --win nsis --x64 --publish never
       - name: Alte Serverfassung bauen, App still installieren
@@ -46,6 +46,16 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bilder, path: bilder, if-no-files-found: ignore }
+  windows11: # echtes Windows 11 (ARM): nur dort gibt es den Xbox-Treiber für Controller
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
+      - run: go test -v -run Windows .
+        working-directory: server
+        env: { PADTEST: 1 }
   mac:
     runs-on: macos-latest
     timeout-minutes: 15

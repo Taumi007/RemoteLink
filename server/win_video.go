@@ -559,7 +559,7 @@ func (e *mfEncoder) SetRate(kbit int) {
 func (e *mfEncoder) setRate(kbit int) {
 	e.rate = kbit
 	e.set(apiMeanRate, 19, uint64(kbit)*1000)
-	if e.pipe != nil { // kein Bild darf viel größer sein als die anderen, sonst stockt die Leitung
+	if e.pipe != nil { // kein Bild darf viel größer sein als die anderen, sonst stockt die Leitung (drei Bilder; manche Treiber rechnen hier in Byte)
 		e.set(apiBuffer, 19, uint64(kbit)*1000/uint64(e.fps)*3)
 	}
 }

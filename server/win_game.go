@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -274,12 +277,38 @@ type gpuGame struct {
 	freq  int64
 	kbit  int
 	dirty bool
+	safe  sync.Once // läuft stabil
+}
+
+// Stürzt ein Grafiktreiber ab, reißt er dieses Programm mit, und das lässt sich nicht abfangen. Darum steht
+// während der ersten Bilder ein Merkzettel auf der Platte. Liegt er beim nächsten Start noch da, bleibt
+// diese Fassung beim Prozessor; eine neue versucht es wieder.
+func gpuMark() string { return filepath.Join(dataDir(), "spiel.txt") }
+
+var gpuTrying atomic.Int32
+
+func gpuCrashed() bool {
+	b, err := os.ReadFile(gpuMark())
+	return err == nil && gpuTrying.Load() == 0 && string(b) == version
+}
+func gpuBegin() {
+	if gpuTrying.Add(1) == 1 {
+		os.WriteFile(gpuMark(), []byte(version), 0o600)
+	}
+}
+func gpuEnd() {
+	if gpuTrying.Add(-1) == 0 {
+		os.Remove(gpuMark())
+	}
 }
 
 var errGameBusy = errors.New("Bildschirm gerade nicht aufnehmbar")
 
 func newGameSource(w gameWish, why string) (gameSource, error) {
 	if why == "" {
+		if gpuCrashed() {
+			return newCPUGame(w, "Grafiktreiber beim letzten Versuch abgestürzt")
+		}
 		g, err := newGPUGame(w)
 		if err == nil || errors.Is(err, errGameBusy) {
 			return g, err
@@ -297,7 +326,11 @@ func newGPUGame(w gameWish) (gameSource, error) {
 		pThreadPriority.Call(uintptr(windows.CurrentThread()), 2)
 		g.desk.follow(true)
 		windows.CoInitializeEx(0, 0)
+		gpuBegin()
 		err := g.openDup(w)
+		if err != nil {
+			gpuEnd()
+		}
 		res <- err
 		for err == nil {
 			select {
@@ -306,6 +339,7 @@ func newGPUGame(w gameWish) (gameSource, error) {
 			case <-g.quit:
 				g.dup.release()
 				g.gpuPipe.close()
+				g.safe.Do(gpuEnd)
 				return
 			}
 		}
@@ -377,7 +411,7 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 	if g.i.FPS < g.i.Hz {
 		step = time.Second / time.Duration(g.i.FPS)
 	}
-	first, still, misses := true, 0, 0
+	first, still, misses, frames := true, 0, 0, 0
 	next := time.Now()
 	for {
 		select {
@@ -431,7 +465,11 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 			}
 			continue
 		}
-		misses, first = 0, false
+		if misses, first = 0, false; frames < 120 {
+			if frames++; frames == 120 {
+				g.safe.Do(gpuEnd)
+			}
+		}
 		out(gamePacket{data: data, key: key, still: !got, at: gameMs(at.Sub(gameStart)), wait: float32(gameMs(wait)), encd: float32(gameMs(time.Since(t)))})
 	}
 }
@@ -483,7 +521,13 @@ func benchEncoder(w gameWish) benchResult {
 	go func() {
 		runtime.LockOSThread()
 		windows.CoInitializeEx(0, 0)
-		r, err := benchGPU(w)
+		var r benchResult
+		err := errors.New("beim letzten Versuch abgestürzt")
+		if !gpuCrashed() {
+			gpuBegin()
+			r, err = benchGPU(w)
+			gpuEnd()
+		}
 		if err != nil {
 			log.Printf("Analyse ohne Grafikkarte: %v", err)
 			r = benchCPU(w)

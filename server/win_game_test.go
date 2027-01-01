@@ -54,6 +54,28 @@ func TestWindowsGame(t *testing.T) {
 	}
 }
 
+func TestWindowsGuard(t *testing.T) {
+	os.MkdirAll(dataDir(), 0o755)
+	gpuBegin()
+	if _, err := os.Stat(gpuMark()); err != nil || gpuCrashed() {
+		t.Fatal("während des Versuchs", err)
+	}
+	gpuTrying.Store(0) // wie nach einem Absturz
+	if !gpuCrashed() {
+		t.Fatal("Absturz nicht erkannt")
+	}
+	s, err := newGameSource(gameWish{Codecs: codecH264}, "")
+	if err != nil || s.info().GPU {
+		t.Fatal("nimmt trotzdem die Grafikkarte", err)
+	}
+	s.close()
+	gpuTrying.Store(1)
+	gpuEnd()
+	if gpuCrashed() {
+		t.Fatal("Merkzettel bleibt liegen")
+	}
+}
+
 // Umrechnen auf der Grafikkarte, soweit der Testrechner es kann: Farben im NV12-Bild nachmessen
 func TestWindowsConvert(t *testing.T) {
 	runtime.LockOSThread()
