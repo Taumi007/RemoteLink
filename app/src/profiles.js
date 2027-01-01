@@ -1,6 +1,6 @@
 'use strict';
 // Bildprofile: global gespeichert, jede Verbindung wählt eines und kann einzelne Werte abändern.
-const NUM = { quality: [0, 9], height: [0, 4320], fps: [0, 480], kbit: [0, 500000] };
+const NUM = { quality: [0, 9], height: [0, 4320], fps: [0, 480], kbit: [0, 2000000] };
 const BUILTIN = [
   { id: 'spielen', name: 'Spielen (LAN)', mode: 'game', quality: 9, video: 'auto', height: 0, fps: 0, kbit: 0 },
   { id: 'voll', name: 'Volle Leistung (LAN)', mode: 'work', quality: 9, video: 'auto', height: 0, fps: 0, kbit: 0 },

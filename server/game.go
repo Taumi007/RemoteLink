@@ -41,6 +41,7 @@ type gamePacket struct {
 }
 
 type gameInfo struct {
+	Kbit  int    `json:"-"` // mehr schafft der Encoder nicht, 0 = unbekannt
 	Codec byte   `json:"codec"`
 	HW    bool   `json:"hw"`
 	GPU   bool   `json:"gpu"` // Bild bleibt auf der Grafikkarte
@@ -201,6 +202,9 @@ func (g *gameSession) loop(stop chan struct{}) error {
 		g.src, g.top, g.calm, g.busy = src, w.Kbit, time.Now(), 0
 		if g.top == 0 {
 			g.top = gameRate(i.W, i.H, i.FPS, w.Quality)
+		}
+		if i.Kbit > 0 {
+			g.top = min(g.top, i.Kbit)
 		}
 		g.rate, g.fps = g.top, i.FPS
 		g.flow.mu.Lock()
