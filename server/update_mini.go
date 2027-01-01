@@ -4,6 +4,7 @@ package main
 // Tag und wenn eine neuere App es beim Fernsteuern anstößt. Eingebaut wird erst, wenn niemand verbunden ist.
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"strings"
@@ -29,8 +30,21 @@ func miniVersion(list string) string {
 }
 
 // latestVersion fragt GitHub nach der neuesten unterschriebenen Veröffentlichung.
-func latestVersion() (string, error) {
-	b, err := fetch(strings.Replace(releaseURL, "/releases/download/", "/releases/latest/download/", 1)+signedFile, 64<<10)
+// Mit beta zählen auch Vorabversionen. Die Liste von GitHub sagt nur, wo nachzusehen ist; was gilt, sagt die Unterschrift.
+func latestVersion(beta bool) (string, error) {
+	u := strings.Replace(releaseURL, "/releases/download/", "/releases/latest/download/", 1)
+	if beta {
+		l, err := fetch(strings.Replace(strings.Replace(releaseURL, "//github.com/", "//api.github.com/repos/", 1), "/releases/download/", "/releases?per_page=10", 1), 8<<20)
+		if err != nil {
+			return "", err
+		}
+		v := pickRelease(l)
+		if v == "" {
+			return "", errors.New("Die Liste der Versionen ist unvollständig.")
+		}
+		u = releaseURL + "v" + v + "/"
+	}
+	b, err := fetch(u+signedFile, 64<<10)
 	if err != nil {
 		return "", err
 	}
@@ -44,23 +58,52 @@ func latestVersion() (string, error) {
 	return v, nil
 }
 
+// pickRelease sucht in der Liste von GitHub die höchste Version, Vorabversionen eingeschlossen.
+func pickRelease(list []byte) string {
+	var rs []struct {
+		Tag    string `json:"tag_name"`
+		Draft  bool   `json:"draft"`
+		Assets []struct {
+			Name string `json:"name"`
+		} `json:"assets"`
+	}
+	json.Unmarshal(list, &rs)
+	best := ""
+	for _, r := range rs {
+		v := strings.TrimPrefix(r.Tag, "v")
+		if r.Draft || !versionRe.MatchString(v) || best != "" && !newer(v, best) {
+			continue
+		}
+		for _, a := range r.Assets {
+			if a.Name == signedFile {
+				best = v
+			}
+		}
+	}
+	return best
+}
+
 // remoteUpdate: Jemand mit dem Passwort stößt das Update von einem anderen Gerät aus an. Er bestimmt nur,
 // wann gesucht wird; was eingebaut wird, entscheidet allein die Unterschrift.
-func (s *Server) remoteUpdate(c *frameConn) error {
+func (s *Server) remoteUpdate(c *frameConn, beta bool) error {
 	c.SetDeadline(time.Now().Add(5 * time.Minute))
 	fail := func(err error) error {
 		log.Printf("Update von außen: %v", err)
 		c.writeJSON(map[string]any{"ok": false, "error": err.Error()})
 		return nil
 	}
-	v, err := latestVersion()
+	v, err := latestVersion(beta)
 	if err != nil {
 		return fail(err)
 	}
 	if s.active.Load() > 1 {
 		return fail(errors.New("Mit dem PC ist gerade jemand verbunden. Bitte später noch einmal."))
 	}
-	launchApp("--aktualisieren") // die App dort zieht selbst nach, falls sie installiert ist
+	arg := []string{"--aktualisieren"}
+	if beta {
+		arg = append(arg, "--beta")
+	}
+	launchApp(arg...) // die App dort zieht selbst nach, falls sie installiert ist
 	if !newer(v, version) {
 		return c.writeJSON(map[string]any{"ok": true, "state": "current", "version": v})
 	}
@@ -77,7 +120,7 @@ func (s *Server) checkMini() error {
 	if !mini || !isService() {
 		return nil
 	}
-	v, err := latestVersion()
+	v, err := latestVersion(false)
 	if err != nil {
 		return err
 	}

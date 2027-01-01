@@ -76,6 +76,7 @@ func main() {
 		}
 		cleanUpdate()
 		go unmuteAfterCrash()
+		restoreDisplay()
 		err = runServer(filepath.Join(dataDir(), "server.json"))
 	case "run":
 		err = runServer(os.Args[2])

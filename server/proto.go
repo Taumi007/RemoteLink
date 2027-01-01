@@ -319,6 +319,7 @@ type clientHello struct {
 	Op      string `json:"op"`      // bei "invite": create, revoke oder leer
 	Minutes int    `json:"minutes"`
 	View    bool   `json:"view"`
+	Beta    bool   `json:"beta"` // bei "remote-update": auch Vorabversionen
 	Port    int    `json:"port"` // eigener Port bei "offer"
 }
 
@@ -471,7 +472,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "display": !viewOnly && displayPossible(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -513,7 +514,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		}
 	case "remote-update":
 		if h.SID == "" && !viewOnly {
-			err = s.remoteUpdate(c)
+			err = s.remoteUpdate(c, h.Beta)
 		}
 	case "files":
 		if viewOnly {
@@ -566,6 +567,12 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 			}
 		}
 	}()
+	fits := map[string]bool{} // Monitore, deren Auflösung diese Verbindung umgestellt hat
+	defer func() {
+		for id := range fits {
+			display.free(c, id, true)
+		}
+	}()
 	hidden := false
 	defer func() {
 		if hidden {
@@ -578,6 +585,9 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 			Key  []byte `json:"key"`
 			Text string `json:"text"`
 			On   bool   `json:"on"`
+			Mon  string `json:"monitor"`
+			W    int    `json:"w"`
+			H    int    `json:"h"`
 		}
 		if err := c.readJSON(&m, maxFrame); err != nil {
 			return err
@@ -600,6 +610,21 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 			}
 			if err != nil {
 				r = map[string]any{"ev": "password", "ok": false, "text": err.Error()}
+			}
+			c.writeJSON(r)
+		case "display": // Auflösung an den Bildschirm des Betrachters anpassen, mit w = 0 zurück
+			id := oneMonitor(m.Mon)
+			if m.W == 0 {
+				display.free(c, id, false)
+				delete(fits, id)
+				continue
+			}
+			r := map[string]any{"ev": "display", "ok": true, "monitor": m.Mon}
+			if x, err := display.hold(c, id, m.W, m.H); err != nil {
+				r["ok"], r["text"] = false, err.Error()
+			} else {
+				fits[id] = true
+				r["w"], r["h"] = x.W, x.H
 			}
 			c.writeJSON(r)
 		case "pad-driver": // ausdrücklich gewünscht: Controller-Treiber einrichten

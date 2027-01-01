@@ -6,9 +6,11 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -47,7 +49,61 @@ func places() []fileEntry {
 	return []fileEntry{{Name: "Schreibtisch", Path: h, Dir: true}}
 }
 func listMonitors() []Monitor {
-	return []Monitor{{"A", 0, 0, 1280, 720, true}, {"B", 1280, 0, 800, 600, false}}
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	a, b := fakeModes["A"], fakeModes["B"]
+	return []Monitor{{"A", 0, 0, a.W, a.H, true}, {"B", a.W, 0, b.W, b.H, false}}
+}
+
+var (
+	fakeMu    sync.Mutex
+	fakeModes = map[string]dispMode{"A": {1280, 720, 60}, "B": {800, 600, 60}}
+)
+
+func init() { // MONITOR=3440x1440: anderer Hauptmonitor
+	a := fakeModes["A"]
+	fmt.Sscanf(os.Getenv("MONITOR"), "%dx%d", &a.W, &a.H)
+	fakeModes["A"] = a
+}
+
+func dataDir() string { return os.TempDir() }
+func currentMode(id string) (dispMode, error) {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	m, ok := fakeModes[id]
+	if !ok {
+		return m, errors.New("kein Monitor")
+	}
+	return m, nil
+}
+func listModes(id string) []dispMode {
+	if id == "B" {
+		return nil
+	}
+	if os.Getenv("MONITOR") != "" {
+		return []dispMode{{1920, 1080, 60}, {2560, 1440, 60}, {3440, 1440, 60}}
+	}
+	return []dispMode{{1280, 720, 60}, {1024, 768, 60}, {1280, 544, 60}, {1720, 720, 60}}
+}
+func setMode(id string, m dispMode) error {
+	log.Printf("Auflösung %s %v", id, m)
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	fakeModes[id] = m
+	return nil
+}
+func setCustom(string, dispMode) error {
+	return errors.New("Der Monitor dort bietet keine passende Auflösung an")
+}
+func resetMode(id string, old dispMode) error { return setMode(id, old) }
+func resetModes()                             {}
+func pickArea(ms []Monitor, id string) Monitor {
+	for _, m := range ms {
+		if m.ID == id || id == "" && m.Primary {
+			return m
+		}
+	}
+	return ms[0]
 }
 func clipboardLoop(in chan string, ch func(string)) {
 	for t := range in {
@@ -84,12 +140,14 @@ const testSpeaker = true
 
 func newCapturer(m string, _ bool) Capturer { f := &fake{}; f.Select(m); return f }
 func (f *fake) Select(m string) {
-	f.mon, f.w, f.h = m, 1280, 720
-	if m == "B" {
-		f.w, f.h = 800, 600
-	}
-	if m == "*" {
-		f.w = 2080
+	f.mon = m
+	f.size()
+}
+func (f *fake) size() {
+	ms := listMonitors()
+	a := pickArea(ms, f.mon)
+	if f.w, f.h = a.W, a.H; f.mon == "*" {
+		f.w = ms[0].W + ms[1].W
 	}
 }
 func (f *fake) Origin() (int, int) { return 0, 0 }
@@ -108,6 +166,7 @@ func (f *fake) Cursor() (*CursorImg, bool) {
 }
 func (f *fake) Grab() (int, int, []byte, error) {
 	f.n++
+	f.size()
 	p := make([]byte, f.w*f.h*4)
 	defer fakeMotion(p, f)
 	for y := 0; y < f.h; y++ {

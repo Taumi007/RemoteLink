@@ -11,10 +11,11 @@ export function soundSelect(o, speakers, save, hint = '') {
   const s = sel('Ton', o.speaker ? `s:${o.speaker.id}` : String(o.audio), l, (v) => save(v.startsWith('s:') ? { speaker: { id: v.slice(2), name: speakers.find((s) => s.id === v.slice(2))?.name || '' } } : { audio: Number(v), speaker: null }));
   if (hint) s.append(el('small', { class: 'dim' }, hint)); return s;
 }
+export const wideBox = (o, save) => { const i = el('input', { type: 'checkbox', checked: !!o.wide }); i.onchange = () => Promise.resolve(save({ wide: i.checked })).catch((e) => toast(e.message)); return el('label', { class: 'c wide' }, i, el('span', {}, 'PC so lange auf 16:9 umstellen', el('small', { class: 'dim' }, ' Der Fernseher zeigt dann Vollbild ohne Balken, auch von einem Ultrawide-Monitor. Danach gilt wieder die alte Auflösung.'))); };
 // Bildeinstellungen; gelten ab der nächsten Übertragung
 export function tvOptions(o, save) {
   const n = (k) => (v) => save({ [k]: Number(v) }); const t = (l) => l.map(([v, x]) => [String(v), x]);
-  return [sel('Auflösung', String(o.height), t([[720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']]), n('height')), sel('Bilder pro Sekunde', String(o.fps), t([[15, '15'], [30, '30'], [60, '60']]), n('fps')), sel('Bildqualität', String(o.kbit), t([[3000, 'Sparsam'], [8000, 'Ausgewogen'], [16000, 'Hoch'], [30000, 'Sehr hoch']]), n('kbit'))];
+  return [sel('Auflösung', String(o.height), t([[720, '720p'], [1080, '1080p'], [1440, '1440p'], [2160, '4K']]), n('height')), sel('Bilder pro Sekunde', String(o.fps), t([[15, '15'], [30, '30'], [60, '60']]), n('fps')), sel('Bildqualität', String(o.kbit), t([[3000, 'Sparsam'], [8000, 'Ausgewogen'], [16000, 'Hoch'], [30000, 'Sehr hoch']]), n('kbit')), wideBox(o, save)];
 }
 function info(s) {
   if (!s || !s.mode) return ''; if (s.mode !== 'video') return `Einzelbilder ohne Ton: ${s.mode}`; if (!s.tv) return 'Video startet …';

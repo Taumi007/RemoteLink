@@ -2,7 +2,8 @@
 import { el } from './dom.js';
 export const resolve = (list, std, conn) => { const p = list.find((x) => x.id === conn.profile) || list.find((x) => x.id === std) || list[0]; return { ...p, ...conn.tune }; };
 const num = (n) => n.toLocaleString('de-AT');
-export function describe(p) {
+export function describe(p) { return p.fit ? `${base(p)}, Auflösung wie mein Bildschirm` : base(p); }
+function base(p) {
   const q = p.quality >= 9 ? 'beste Bildqualität' : p.quality <= 3 ? 'wenig Daten' : 'ausgewogene Bildqualität'; const c = { h264: 'H.264', h265: 'H.265', off: 'ohne Video' }[p.video];
   return p.mode === 'game' ? ['Spielemodus', p.height ? `bis ${p.height}p` : 'volle Auflösung', p.fps ? `${p.fps} Bilder/s` : 'so viele Bilder wie der Monitor', p.kbit ? `${num(p.kbit / 1000)} Mbit/s` : q, c !== 'ohne Video' && c].filter(Boolean).join(', ') : ['Arbeiten', q, c].filter(Boolean).join(', ');
 }
@@ -17,12 +18,13 @@ export function form(p, change = () => {}) {
   const fps = sel(p.fps, [[0, 'Wie der Monitor dort'], [30, '30'], [60, '60'], [90, '90'], [120, '120'], [144, '144'], [165, '165'], [240, '240']]);
   const kbit = el('input', { type: 'number', min: 0, max: 500, step: 1, value: p.kbit ? p.kbit / 1000 : '', placeholder: 'automatisch' });
   const game = el('div', { class: 'two half' }, field('Auflösung', height), field('Bilder pro Sekunde', fps), field('Datenrate in Mbit/s', kbit, 'Leer: wird berechnet und bei Stau gesenkt'));
+  const fit = el('input', { type: 'checkbox', checked: !!p.fit });
   const sync = () => { const g = mode.value === 'game'; game.hidden = !g; video.querySelector('[value=off]').hidden = g; if (g && video.value === 'off') video.value = 'auto'; };
-  const node = el('div', { class: 'pform' }, field('Art', mode), el('div', { class: 'two half' }, field('Bildqualität', quality), field('Video-Codec', video)), game); node.addEventListener('change', () => { sync(); change(); }); sync();
-  return { node, get: () => ({ mode: mode.value, quality: +quality.value, video: video.value, height: +height.value, fps: +fps.value, kbit: Math.round(Math.min(500, Math.max(0, +kbit.value || 0)) * 1000) }) };
+  const node = el('div', { class: 'pform' }, field('Art', mode), el('div', { class: 'two half' }, field('Bildqualität', quality), field('Video-Codec', video)), game, el('label', { class: 'c' }, fit, el('span', {}, 'Auflösung dort an meinen Bildschirm anpassen', el('small', { class: 'dim' }, ' Füllt z. B. einen Ultrawide ganz aus; der Monitor dort zeigt so lange Balken. Nur Windows-PCs.')))); node.addEventListener('change', () => { sync(); change(); }); sync();
+  return { node, get: () => ({ mode: mode.value, quality: +quality.value, video: video.value, height: +height.value, fps: +fps.value, kbit: Math.round(Math.min(500, Math.max(0, +kbit.value || 0)) * 1000), fit: fit.checked }) };
 }
 // Nur das merken, was vom Profil abweicht
-export const diff = (p, v) => { const o = {}; for (const k of ['mode', 'quality', 'video', 'height', 'fps', 'kbit']) if (v[k] !== p[k]) o[k] = v[k]; return Object.keys(o).length ? o : null; };
+export const diff = (p, v) => { const o = {}; for (const k of ['mode', 'quality', 'video', 'height', 'fps', 'kbit']) if (v[k] !== p[k]) o[k] = v[k]; if (!!v.fit !== !!p.fit) o.fit = !!v.fit; return Object.keys(o).length ? o : null; };
 // Profil bearbeiten oder neu anlegen; liefert { profile }, { remove: true } oder null
 export async function editProfile(p, { removable = true, title = 'Profil bearbeiten' } = {}) {
   const f = form(p); const name = el('input', { value: p.name || '', maxLength: 40, required: true, placeholder: 'z. B. Wohnzimmer 4K' }); const d = el('dialog', { class: 'pdlg' }); let out = null; const x = (b, v) => { b.onclick = () => { out = v; d.close(); }; return b; };

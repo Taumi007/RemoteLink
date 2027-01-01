@@ -339,6 +339,17 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 	s.active.Add(1)
 	defer s.active.Add(-1)
 	log.Printf("Fernseher verbunden: %s", ip)
+	if t.opts.Wide && t.monitor != "*" {
+		if id := oneMonitor(t.monitor); id != "" {
+			before := len(listMonitors()) > 0 && !sameShape(id)
+			if _, err := display.hold(w, id, 16000, 9000); err == nil {
+				defer display.free(w, id, true)
+				if before { // der Aufnahme Zeit geben, die neue Größe zu sehen
+					time.Sleep(time.Second)
+				}
+			}
+		}
+	}
 	q := req.URL.Query()
 	reason := "Das Video ist mehrfach abgebrochen"
 	switch {

@@ -13,6 +13,8 @@ Der Server unter „Dieser PC“ zieht nach einem App-Update selbst nach, ohne W
 
 Andere PCs aktualisierst du von deinem Gerät aus: Läuft dort eine ältere Version, steht in der Übersicht beim PC der Knopf „Aktualisieren“, bei mehreren auch „Alle PCs aktualisieren“. Dafür muss das Passwort gespeichert sein und dort mindestens Version 1.12 laufen. Der PC lädt und prüft das Update selbst; ist gerade jemand mit ihm verbunden, lehnt er ab. Die App dort zieht nach, sobald sie niemand benutzt.
 
+Mit „Auch Beta-Versionen“ (Einstellungen → Updates, ab 1.13) findet der Knopf auch Vorabversionen. Das gilt dann auch für PCs, die du von diesem Gerät aus aktualisierst. Ausgeschaltet bleibt die installierte Fassung, bis eine neuere normale erscheint.
+
 ## Einen Windows-PC freigeben
 1. Auf diesem PC RemoteLink öffnen → **Dieser PC**.
 2. Passwort festlegen (mindestens 14 Zeichen, RemoteLink schlägt auf Wunsch eines vor) → **Freigabe einschalten** → Windows-Rückfrage bestätigen.
@@ -74,6 +76,7 @@ Für Fernseher, die in Home Assistant von „Restaurant Signage“ gesteuert wer
 - Das Bild läuft direkt vom PC zum Fernseher, nicht über Home Assistant. Der Fernseher muss den PC auf Port 5980 (TCP) erreichen; bei getrennten Netzen braucht der Router dafür eine Regel.
 - Startet Home Assistant die Anzeige selbst, fragt der PC vorher nach. Das muss unter „Dieser PC“ mit „Fernseher dürfen anfragen“ eingeschaltet sein. Beim Mini-Server gibt es diese Möglichkeit nicht.
 - Bild und Ton kommen als H.264-Video. Ton, Auflösung, Bilder pro Sekunde und Qualität stellst du unter **Fernseher** ein.
+- „PC so lange auf 16:9 umstellen“ füllt den Fernseher auch von einem Ultrawide-Monitor ganz aus. Endet die Übertragung, gilt wieder die alte Auflösung.
 - **Google Cast:** Chromecast, Google TV und Fernseher mit eingebautem Google Cast erscheinen von selbst in der Liste, auch ohne Home Assistant. Bild und Ton gehen verschlüsselt und mit knapp einer halben Sekunde Verzögerung direkt zum Gerät (höchstens 1080p mit 30 Bildern pro Sekunde). RemoteLink muss dabei weiterlaufen, auch im Infobereich. Steht das Gerät in einem anderen Netzbereich, trägst du seine IP-Adresse von Hand ein.
 - **Miracast / Samsung Smart View:** Über „Fernseher fehlt in der Liste?“ öffnest du die eingebaute Windows-Funktion. Der PC braucht dafür WLAN.
 - **Link kopieren:** öffnet die Übertragung in einem beliebigen Browser im Netz, auch ohne Home Assistant. Der Link gilt 15 Minuten und nur für das erste Gerät, das ihn öffnet.
@@ -105,6 +108,7 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 - Der Spielemodus (Windows-Server ab 1.12) schickt den ganzen Bildschirm ständig als Video. Auflösung, Bilder pro Sekunde, Codec und Datenrate sind einstellbar. Im Normalfall bleibt das Bild dabei auf der Grafikkarte und wird von ihrem Encoder verarbeitet (NVIDIA NVENC, AMD, Intel Quick Sync). Mehr Bilder, als der Monitor dort anzeigt, sind nicht möglich.
 - „Bild → Messwerte einblenden“ zeigt laufend, wie lange jeder Schritt dauert und was bremst. „Bild → Analyse“ misst, was Leitung, Encoder und dieses Gerät höchstens schaffen.
 - Versteckt ein Spiel den Mauszeiger, wird die Maus gefangen. Freigeben und wieder fangen: Strg+Alt+M.
+- „Auflösung dort an diesen Bildschirm anpassen“ (Menü „Bild“ oder im Profil, Windows-Server ab 1.13) stellt den anderen PC vorübergehend auf das Seitenverhältnis deines Bildschirms um. Sein Monitor zeigt so lange Balken. Gewählt wird die größte passende Auflösung, die Windows dort anbietet; gibt es keine, versucht RemoteLink eine eigene, was nicht jeder Grafiktreiber erlaubt. Nach dem Trennen gilt wieder die alte.
 - Controller (DualSense, Xbox und andere mit üblicher Belegung) erscheinen dort im Spielemodus als Xbox-360-Controller, mit Vibration. Windows braucht dafür den freien Treiber ViGEmBus; RemoteLink fragt beim ersten Mal, ob der andere PC ihn installieren soll.
 
 ## Sicherheit

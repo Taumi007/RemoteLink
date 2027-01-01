@@ -69,7 +69,7 @@ ol { margin: 0; padding-left: 20px; display: grid; gap: 6px; }
 .ent svg { width: 17px; height: 17px; }
 #jobs { border-top: 1px solid var(--line); max-height: 190px; overflow: auto; } #jobs:empty { display: none; } .job { padding: 8px 11px; display: grid; gap: 4px; font-size: 13px; } .job .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } progress { width: 100%; height: 6px; accent-color: var(--acc); }
 #toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 9px 15px; box-shadow: var(--shadow); z-index: 40; max-width: 80vw; }
-.checks { display: grid; gap: 9px; } .code { display: block; font-size: 30px; letter-spacing: 3px; margin: 10px 0; color: var(--text); } #tvs { margin-top: 12px; display: flex; }
+.checks { display: grid; gap: 9px; } .code { display: block; font-size: 30px; letter-spacing: 3px; margin: 10px 0; color: var(--text); } #tvs { margin-top: 12px; display: grid; gap: 12px; } label.wide { flex-basis: 100%; }
 .sub.live { color: var(--ok); white-space: normal; } #pwd .row { flex-wrap: wrap; }
 body.mini { padding: 14px; display: flex; flex-direction: column; gap: 12px; border: 1px solid var(--line); } body.mini .list { overflow: auto; flex: 1; align-content: start; } body.mini .item { padding: 9px 10px; gap: 9px; flex-wrap: wrap; } body.mini .item button { padding: 4px 10px; } body.mini .item .grow { min-width: 120px; }
 details > summary { font-weight: 650; } details[open] > summary { margin-bottom: 10px; } details.box form:not(.row) { display: grid; gap: 12px; }

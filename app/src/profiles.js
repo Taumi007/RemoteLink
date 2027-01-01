@@ -10,8 +10,8 @@ const BUILTIN = [
 // Nur bekannte Felder mit brauchbaren Werten; partial: fehlende bleiben weg
 function clean(p, partial = false) {
   const o = {}; for (const [k, [a, b]] of Object.entries(NUM)) if (Number.isFinite(p[k])) o[k] = Math.min(b, Math.max(a, Math.round(p[k])));
-  if (['work', 'game'].includes(p.mode)) o.mode = p.mode; if (['auto', 'h264', 'h265', 'off'].includes(p.video)) o.video = p.video;
-  return partial ? o : { mode: 'work', quality: 7, video: 'auto', height: 0, fps: 0, kbit: 0, ...o };
+  if (['work', 'game'].includes(p.mode)) o.mode = p.mode; if (['auto', 'h264', 'h265', 'off'].includes(p.video)) o.video = p.video; if (typeof p.fit === 'boolean') o.fit = p.fit;
+  return partial ? o : { mode: 'work', quality: 7, video: 'auto', height: 0, fps: 0, kbit: 0, fit: false, ...o };
 }
 const all = (s) => (Array.isArray(s.profiles) && s.profiles.length ? s.profiles : BUILTIN);
 const standard = (s) => (all(s).find((p) => p.id === s.profile) || all(s).find((p) => p.id === 'mittel') || all(s)[0]).id;

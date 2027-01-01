@@ -120,7 +120,7 @@ async function tvTab() {
 }
 // --- Updates ---
 function drawUpdate(u) {
-  const b = $('#upd'); const st = { idle: 'Noch nicht gesucht.', current: 'Du hast die neueste Version.', error: u.error, available: `Version ${u.version} ist verfügbar.`, loading: `Version ${u.version} wird geladen: ${u.percent} %`, ready: `Version ${u.version} ist bereit.` }[u.state];
+  const b = $('#upd'); const st = { idle: 'Noch nicht gesucht.', current: 'Du hast die neueste Version.', error: u.error, available: `Version ${u.version}${u.beta ? ' (Beta)' : ''} ist verfügbar.`, loading: `Version ${u.version} wird geladen: ${u.percent} %`, ready: `Version ${u.version} ist bereit.` }[u.state];
   $('#ust').textContent = `Installiert: ${u.current}. ${st}`; $('#uchk').disabled = ['loading', 'ready'].includes(u.state); b.hidden = !['available', 'loading', 'ready'].includes(u.state); if (b.hidden) return;
   b.replaceChildren(el('div', { class: 'row' }, el('span', { class: 'grow' }, st, u.error ? el('div', { class: 'bad' }, u.error) : null), u.state === 'available' ? el('button', { class: 'pri', onclick: guard(() => call('update-install')) }, u.auto ? 'Herunterladen' : 'Auf GitHub öffnen') : u.state === 'ready' ? el('button', { class: 'pri', onclick: guard(() => call('update-restart')) }, 'Installieren und neu starten') : null), u.state === 'loading' ? el('progress', { max: 100, value: u.percent }) : '');
 }
@@ -142,11 +142,12 @@ $('#pnew').onclick = guard(async () => { const r = await editProfile({ mode: 'wo
 $('#preset').onclick = guard(async () => { await call('profiles-reset'); toast('Die Profile sind wieder wie am Anfang.'); });
 function drawOptions() {
   drawProfiles();
-  const o = S.settings; const f = o.features; $('#updates').value = o.updates; $('#autostart').checked = o.autostart; $('#stay').checked = o.stay; $('#trayopts').hidden = !f.tray; const win = S.platform === 'win32'; $('#updates').querySelector('[value=auto]').hidden = S.platform === 'linux';
+  const o = S.settings; const f = o.features; $('#updates').value = o.updates; $('#autostart').checked = o.autostart; $('#beta').checked = !!o.beta; $('#stay').checked = o.stay; $('#trayopts').hidden = !f.tray; const win = S.platform === 'win32'; $('#updates').querySelector('[value=auto]').hidden = S.platform === 'linux';
   $('#feats').replaceChildren(...FEAT.map(([k, t, h]) => { const i = el('input', { type: 'checkbox', checked: f[k], name: k }); i.onchange = guard(async () => { await call('features', { [k]: i.checked }); await refresh(); }); return el('label', { class: 'c' }, i, el('span', {}, t, h ? el('br') : null, h ? el('small', { class: 'dim' }, h) : null)); }));
   document.querySelector('[data-tab=share]').hidden = !f.share; document.querySelector('[data-tab=tv]').hidden = !f.tv;
 }
 $('#updates').onchange = guard(() => call('settings', { updates: $('#updates').value })); for (const k of ['autostart', 'stay']) $(`#${k}`).onchange = guard(() => call('settings', { [k]: $(`#${k}`).checked }));
+$('#beta').onchange = guard(async () => { await call('settings', { beta: $('#beta').checked }); drawUpdate(await call('update-check')); });
 call('update-state').then(drawUpdate); serverNote().catch(() => {});
 for (const n of document.querySelectorAll('nav button')) n.onclick = guard(async () => { for (const m of document.querySelectorAll('nav button')) if (m === n) m.setAttribute('aria-current', 'page'); else m.removeAttribute('aria-current'); for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== n.dataset.tab; if (n.dataset.tab === 'share') await shareTab(); if (n.dataset.tab === 'tv') await tvTab(); });
 $('#add').onclick = () => edit({ type: 'windows' }); $('#scan').onclick = guard(scan); $('#theme').onchange = guard(() => call('settings', { theme: $('#theme').value })); on('home', (ev, d) => { if (ev === 'update') drawUpdate(d); else { if (ev === 'moved') { toast(d.map((x) => `„${x.name}“ hat jetzt die Adresse ${x.host}.`).join(' '), 8000); refresh().then(scan); } else refresh(); } });

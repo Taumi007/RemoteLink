@@ -44,10 +44,10 @@ function ownAddress() {
 function lanAddress() {
   return new Promise((res, rej) => { const u = require('dgram').createSocket('udp4'); const no = () => { u.close(); rej(new Error('Dieser PC ist gerade mit keinem Netzwerk verbunden.')); }; u.once('error', no); u.connect(9, '192.0.2.1', () => { const a = u.address().address; u.close(); res(a); }); });
 }
-const DEF = { speaker: null, audio: 1, fps: 30, height: 1080, kbit: 8000 };
+const DEF = { wide: false, speaker: null, audio: 1, fps: 30, height: 1080, kbit: 8000 };
 const options = (o) => {
   const c = { ...DEF, ...store.settings().cast }; if (!o) return c; const ok = { audio: [0, 1, 2], fps: [15, 30, 60], height: [720, 1080, 1440, 2160], kbit: [3000, 8000, 16000, 30000] };
-  for (const k of Object.keys(ok)) if (ok[k].includes(o[k])) c[k] = o[k]; if (o.speaker === null) c.speaker = null; else if (o.speaker && o.speaker.id) c.speaker = { id: String(o.speaker.id), name: String(o.speaker.name || '') }; store.setSettings({ cast: c }); return c;
+  for (const k of Object.keys(ok)) if (ok[k].includes(o[k])) c[k] = o[k]; if (typeof o.wide === 'boolean') c.wide = o.wide; if (o.speaker === null) c.speaker = null; else if (o.speaker && o.speaker.id) c.speaker = { id: String(o.speaker.id), name: String(o.speaker.name || '') }; store.setSettings({ cast: c }); return c;
 };
 // Rückmeldung der Fernseher (Bilder je Sekunde, Verzögerung, Ton gesperrt)
 async function status() {

@@ -115,7 +115,7 @@ H('reachable', async (id) => {
 H('remote-update', async (id) => {
   const c = store.get(id); const password = store.password(id); if (!c || c.type !== 'windows') throw new Error('Das geht nur bei Windows-PCs mit RemoteLink.'); if (!password) throw new Error('Dafür muss das Passwort gespeichert sein.');
   const at = { host: c.host, port: net.portOf(c), password, fp: c.fp }; const n = c.name || c.host; const was = (await A.peek(at.host, at.port, 4000).catch(() => { throw new Error(`„${n}“ ist nicht erreichbar.`); })).version; let want = null;
-  const r = await A.open(at, 'remote-update').catch((e) => { throw new Error(net.explain(e, c)); });
+  const r = await A.open(at, 'remote-update', { beta: !!store.settings().beta }).catch((e) => { throw new Error(net.explain(e, c)); });
   if (r.info.remoteUpdate) { r.sock.setTimeout(300000, () => r.sock.destroy()); const m = await r.f.json(1 << 16).catch(() => { throw new Error('Die Verbindung ist beim Update abgerissen. Bitte gleich noch einmal nachsehen.'); }).finally(() => r.sock.destroy()); if (!m.ok) throw new Error(m.error); if (m.state === 'current') return { version: was, current: true }; want = m.version; } else {
     r.sock.destroy(); if (!r.info.mini) throw new Error(`Auf „${n}“ läuft noch Version ${was}. Das Update von hier aus geht erst ab 1.12, einmal muss es dort noch direkt gemacht werden.`); const k = await A.Control.connect(at); k.send({ op: 'update' }); await new Promise((x) => setTimeout(x, 15000)); k.close();
   }
@@ -124,7 +124,7 @@ H('remote-update', async (id) => {
 });
 H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length) throw new Error('Dafür muss einmal eine Verbindung zu diesem PC bestanden haben.'); await net.wake(c.macs); });
 H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (['auto', 'notify', 'off'].includes(p.updates)) store.setSettings({ updates: p.updates });
-  for (const k of ['autostart', 'stay']) if (typeof p[k] === 'boolean') store.setSettings({ [k]: p[k] }); if ('autostart' in p) { applyAutostart(); features.remember(); } if ('stay' in p) startTray(); return view(); });
+  for (const k of ['autostart', 'stay', 'beta']) if (typeof p[k] === 'boolean') store.setSettings({ [k]: p[k] }); if ('autostart' in p) { applyAutostart(); features.remember(); } if ('stay' in p) startTray(); return view(); });
 H('features', (p) => { features.set(p); if (features.on('tray')) startTray(); else tray.stop(); applyAutostart(); return view(); });
 H('share-logins', share.logins); H('share-status', share.status); H('share-install', share.install); H('share-configure', share.configure); H('share-update', share.update);
 H('share-uninstall', async () => { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Freigabe von diesem PC entfernen?', detail: 'Danach kann niemand mehr auf diesen PC zugreifen, bis du sie wieder einrichtest.', buttons: ['Entfernen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true }); if (r.response === 0) await share.uninstall(); });
@@ -162,6 +162,7 @@ handle('profile-put', anyWin, (_, p) => { const l = [...P.all(store.settings())]
 handle('profile-del', anyWin, (_, id) => putProfiles(P.all(store.settings()).filter((x) => x.id !== id))); handle('profile-std', anyWin, (_, id) => { store.setSettings({ profile: String(id) }); sendProfiles(); }); H('profiles-reset', () => { store.setSettings({ profiles: null, profile: '' }); sendProfiles(); });
 S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'sound']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('profile' in p) q.profile = String(p.profile || '').slice(0, 40); if ('tune' in p) q.tune = p.tune ? P.clean(p.tune, true) : null; if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); if ('profile' in q && home) home.webContents.send('home', 'refresh'); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
+S('fit', ({ session: s, win }, monitor) => { const d = require('electron').screen.getDisplayMatching(win.getBounds()); const t = process.env.REMOTELINK_TEST_SCREEN && !app.isPackaged ? process.env.REMOTELINK_TEST_SCREEN.split('x').map(Number) : null; s.fit(win, monitor, t || [Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor)]); });
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
 S('privacy', async ({ session: s, win }, on) => {
   if (!s.ctl) return; if (on && !store.settings().privacyKnown) {
@@ -202,8 +203,8 @@ ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const 
 app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
 const idleApp = () => !sessions.size && !source.active() && !macbild.active() && !cast.busy() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
 // Von einem anderen Gerät angestoßen: auch dann aktualisieren, wenn hier nur „Bescheid geben“ eingestellt ist
-const pullUpdate = () => updater.background(idleApp, () => store.setSettings({ startHidden: !home || !home.isVisible() })).then(() => { if (!home && !tray.active() && updater.get().state !== 'ready') setTimeout(() => { if (!home && !tray.active() && !sessions.size) app.quit(); }, 60000); }).catch(logErr);
-app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else if (argv.includes('--aktualisieren')) pullUpdate(); else if (linkIn(argv)) joinArgs(argv); else showHome(); }); app.on('activate', showHome);
+const pullUpdate = (argv) => updater.background(idleApp, () => store.setSettings({ startHidden: !home || !home.isVisible() }), argv.includes('--beta')).then(() => { if (!home && !tray.active() && updater.get().state !== 'ready') setTimeout(() => { if (!home && !tray.active() && !sessions.size) app.quit(); }, 60000); }).catch(logErr);
+app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else if (argv.includes('--aktualisieren')) pullUpdate(argv); else if (linkIn(argv)) joinArgs(argv); else showHome(); }); app.on('activate', showHome);
 app.on('window-all-closed', () => { if (!isMac && !tray.active()) app.quit(); });
 app.whenReady().then(() => {
   // Rechtschreibprüfung aus: sonst lädt Chromium Wörterbücher von Google-Servern
@@ -215,14 +216,14 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
   ui.serve(session.defaultSession); source.init(); macbild.serve(logErr); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
   const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
-  if (process.argv.includes('--aktualisieren')) { startTray(); pullUpdate(); } else if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
+  if (process.argv.includes('--aktualisieren')) { startTray(); pullUpdate(process.argv); } else if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
   // Außerhalb von „Programme“ kann sich die App nicht selbst aktualisieren, und macOS vergisst leichter ihre Erlaubnisse
   if (isMac && app.isPackaged && !hidden && !app.isInApplicationsFolder() && !store.settings().moveAsked) {
     dialog.showMessageBox({ type: 'question', message: 'RemoteLink in den Ordner „Programme“ verschieben?', detail: 'Nur dort funktionieren automatische Updates zuverlässig. RemoteLink startet danach neu.', buttons: ['Verschieben', 'Nicht jetzt'], defaultId: 0, cancelId: 1 }).then((r) => { store.setSettings({ moveAsked: true }); if (r.response === 0) app.moveToApplicationsFolder({ conflictHandler: () => true }); }).catch(logErr);
   }
   applyAutostart(); if (app.isPackaged && !PROBE) app.setAsDefaultProtocolClient('remotelink');
   if (app.isPackaged) share.autoUpdate();
-  updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
+  updater.useBeta(() => !!store.settings().beta); updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => {
     const m = updateMode(); if (m === 'notify') updater.check();
     if (m === 'auto') updater.background(idleApp, () => store.setSettings({ startHidden: !home || !home.isVisible() })).catch(logErr);

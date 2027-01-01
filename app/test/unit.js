@@ -7,3 +7,6 @@ import('../ui/pcm.js').then(({ Pcm }) => {
 });
 { const { parse } = require('../src/macswap'); const A = require('assert'); const t = (l) => `{\n    AppleX = 1;\n    "com.apple.keyboard.modifiermapping.1133-0-0" =     (\n${l.map(([s, d]) => `                {\n            HIDKeyboardModifierMappingDst = ${0x700000000 + d};\n            HIDKeyboardModifierMappingSrc = ${0x700000000 + s};\n        }`).join(',\n')}\n    );\n}\n`;
   A.equal(parse(t([[0xe0, 0xe3], [0xe3, 0xe0], [0xe4, 0xe7], [0xe7, 0xe4]])), true); A.equal(parse(t([[0x39, 0xe0]])), false); A.equal(parse(t([[0xe2, 0xe3], [0xe3, 0xe2]])), false); A.equal(parse('{}'), false); console.log('ok getauschte Tasten am Mac erkannt'); }
+
+{ const { pick } = require('../src/releases'); const a = [{ name: 'signiert.txt' }]; const assert = require('assert');
+  assert.equal(pick([{ tag_name: 'v1.13.0', assets: [] }, { tag_name: 'v1.9.0', assets: a }, { tag_name: 'v1.12.0', prerelease: true, assets: a }, { tag_name: 'mac-teil-1', draft: true, assets: a }]).tag_name, 'v1.12.0'); assert.equal(pick({}), null); console.log('ok Auswahl der Beta'); }

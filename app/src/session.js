@@ -8,7 +8,7 @@ const norm = (t) => t.replace(/\r\n/g, '\n');
 class Session {
   constructor(conn, password, onEnd, ask = false, token = null) {
     this.ask = ask; this.token = token; this.next = store.next(conn.id); this.privacy = { can: false, on: false };
-    this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
+    this.id = randomUUID(); this.conn = conn; this.password = password; this.onEnd = onEnd; this.windows = new Set(); this.fits = new Map(); this.chans = new Map(); this.monitors = []; this.lastClip = null; this.focused = null;
     this.transfers = new Transfers({ connect: () => this.newFs(), notify: (j) => this.emit('transfer', j), ask: (n) => this.askConflict(n) });
   }
   get own() { return this.conn.type === 'windows'; }
@@ -57,7 +57,7 @@ class Session {
     this.windows.add(win);
     win.on('focus', () => { this.focused = win; this.pushClip(); });
     win.on('blur', () => { if (this.focused === win) this.focused = null; });
-    win.on('closed', () => { this.windows.delete(win); for (const [id, c] of this.chans) if (c.win === win) this.closeChan(id); if (this.focused === win) this.focused = null; if (!this.windows.size) this.close(); });
+    win.on('closed', () => { this.windows.delete(win); this.fit(win, ''); for (const [id, c] of this.chans) if (c.win === win) this.closeChan(id); if (this.focused === win) this.focused = null; if (!this.windows.size) this.close(); });
     // Solange ein Fenster aktiv ist, lokale Änderungen der Zwischenablage mitnehmen
     if (!this.poll) this.poll = setInterval(() => { if (this.focused) this.pushClip(); }, 500);
   }
@@ -71,8 +71,8 @@ class Session {
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
       if (c.info.mini && !c.info.viewOnly && newer(require('electron').app.getVersion(), c.info.version)) c.send({ op: 'update' }); // Mini-Server zieht nach dem Trennen nach
-      this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input }); }; this.emit('setpw', { can: !!c.info.setpw, store: store.canEncrypt(), weak: !!c.info.setpw && [...(this.password || '')].length < 14 && !((this.conn.pwLater || 0) > Date.now()) }); priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
-      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t));
+      this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input, display: !!c.info.display }); }; this.emit('setpw', { can: !!c.info.setpw, store: store.canEncrypt(), weak: !!c.info.setpw && [...(this.password || '')].length < 14 && !((this.conn.pwLater || 0) > Date.now()) }); priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
+      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); c.on('display', (m) => this.emit('display', m)); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
       this.pushClip();
     } else if (this.conn.ssh) {
       if (this.ssh && !this.ssh.closed) return;
@@ -83,6 +83,11 @@ class Session {
         this.ssh.macMonitors().then((m) => { if (m.length > 1) this.setMonitors(m); }, () => {});
       }
     }
+  }
+  // Auflösung dort an den Bildschirm anpassen, auf dem dieses Fenster liegt
+  fit(win, monitor, [w, h] = [0, 0]) {
+    const old = this.fits.get(win); if (old && old.monitor === monitor && old.w === w && old.h === h) return; const send = (m) => { if (this.ctl && this.ctl.info.display) this.ctl.send({ op: 'display', ...m }); };
+    this.fits.delete(win); if (old && old.monitor !== monitor && ![...this.fits.values()].some((f) => f.monitor === old.monitor)) send({ monitor: old.monitor, w: 0 }); if (monitor) { const f = { monitor, w, h }; this.fits.set(win, f); send(f); }
   }
   setMonitors(m) { this.monitors = m; this.emit('monitors', m); }
   newFs() {
