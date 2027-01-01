@@ -429,7 +429,9 @@ func vddCreate(inf string) error {
 	if err != nil {
 		return err
 	}
-	if err := l.SetDeviceRegistryPropertyString(d, windows.SPDRP_HARDWAREID, vddHW+"\x00"); err != nil {
+	hw16, _ := windows.UTF16FromString(vddHW)
+	hw16 = append(hw16, 0) // Liste, endet mit zwei Nullen
+	if err := l.SetDeviceRegistryProperty(d, windows.SPDRP_HARDWAREID, unsafe.Slice((*byte)(unsafe.Pointer(&hw16[0])), len(hw16)*2)); err != nil {
 		return err
 	}
 	if err := l.CallClassInstaller(windows.DIF_REGISTERDEVICE, d); err != nil {
