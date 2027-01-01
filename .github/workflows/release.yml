@@ -3,12 +3,11 @@
 # sonst wird die letzte Stelle automatisch hochgezählt (1.1.0 -> 1.1.1).
 name: Release
 on:
-  workflow_dispatch: # mit Angaben: von app/build/mac-bauen.command, wenn der Mac-Teil schon zu Hause gebaut ist
+  workflow_dispatch: # mit Angaben: von app/build/mac-bauen.command, das den Mac-Teil gleichzeitig zu Hause baut
     inputs:
-      mac: { description: 'Entwurf mit dem Mac-Teil (leer: GitHub baut ihn)', default: '' }
+      mac: { description: 'Entwurf, in dem der Mac-Teil ankommt (leer: GitHub baut ihn)', default: '' }
       commit: { description: 'Stand, aus dem er gebaut ist', default: '' }
       version: { description: 'Version, für die er gebaut ist', default: '' }
-      summen: { description: 'SHA-256 der Dateien', default: '' }
   push:
     branches: [main]
     paths-ignore: ['**.md']
@@ -62,13 +61,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with: { node-version: 22, cache: npm, cache-dependency-path: app/package-lock.json }
       - uses: actions/setup-go@v5
         with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
       - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
         env:
           VERSION: ${{ needs.version.outputs.version }}
-      - run: npm ci
+      - run: npm ci --prefer-offline --no-audit --no-fund
       - run: npm test
       - run: npm run ${{ matrix.cmd }}
       - uses: actions/upload-artifact@v4
@@ -84,6 +83,7 @@ jobs:
   release:
     needs: [version, build]
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     permissions:
       contents: write
     steps:
@@ -95,14 +95,19 @@ jobs:
         if: inputs.mac != ''
         run: |
           set -euo pipefail
-          printf '%s\n' "$SUMMEN" | tr ';' '\n' > summen.txt
+          # Der Mac lädt summen.txt als Letztes hoch, erst nach seinen Prüfungen. Schlagen sie fehl, bricht er diesen Lauf ab.
+          for i in $(seq 240); do
+            gh release download "$MAC" --repo "$GITHUB_REPOSITORY" --pattern summen.txt --dir . 2>/dev/null && break
+            [ "$i" = 1 ] && echo 'Warte auf den Mac-Teil …'
+            [ "$i" = 240 ] && { echo '::error::Der Mac-Teil ist nach einer Stunde nicht gekommen.'; exit 1; }
+            sleep 15
+          done
           diff <(sed 's/^[0-9a-f]*  //' summen.txt | sort) <(printf 'RemoteLink-Mac-%s-%s.zip\n' "$VERSION" arm64 "$VERSION" x64)
-          gh release download "$MAC" --repo "$GITHUB_REPOSITORY" --dir mac
+          gh release download "$MAC" --repo "$GITHUB_REPOSITORY" --pattern '*.zip' --dir mac
           (cd mac && sha256sum -c ../summen.txt)
           mv mac/RemoteLink-Mac-*.zip files/
         env:
           MAC: ${{ inputs.mac }}
-          SUMMEN: ${{ inputs.summen }}
           VERSION: ${{ needs.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
       - name: Unterschreiben

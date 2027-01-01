@@ -1,6 +1,6 @@
 #!/bin/bash
-# RemoteLink veröffentlichen: holt den neuesten Stand, baut und prüft die Mac-App auf diesem Mac und übergibt sie
-# an GitHub. Dort kommt der Windows-Teil dazu, alles wird unterschrieben und veröffentlicht.
+# RemoteLink veröffentlichen: holt den neuesten Stand, baut und prüft die Mac-App auf diesem Mac. Gleichzeitig baut
+# GitHub den Windows-Teil, wartet auf die Mac-App, unterschreibt alles und veröffentlicht es.
 # Braucht nur die Xcode-Befehlszeilentools; Node.js und gh holt es sich selbst in seinen eigenen Ordner.
 # Mit "nur-bauen" als Angabe wird nichts hochgeladen. (Muss mit der alten bash 3.2 vom Mac laufen.)
 set -euo pipefail
@@ -8,7 +8,7 @@ REPO=Taumi007/RemoteLink
 NODE=22.24.0
 NODE_ARM=3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b
 NODE_X64=c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741
-B="$HOME/Library/Application Support/RemoteLink-Bau"; Q="$B/quelle"; LOG="$B/bau.log"; ENTWURF=""; APP=""
+B="$HOME/Library/Application Support/RemoteLink-Bau"; Q="$B/quelle"; LOG="$B/bau.log"; ENTWURF=""; LAUF=""; APP=""
 sag() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 halt() { printf '\n\033[31m%s\033[0m\n' "$*"; exit 1; }
 ende() {
@@ -16,6 +16,7 @@ ende() {
   [ -n "$APP" ] && kill "$APP" 2>/dev/null
   rm -rf "$B/probe"
   if [ $c -ne 0 ]; then
+    [ -n "$LAUF" ] && gh run cancel "$LAUF" --repo $REPO >/dev/null 2>&1
     [ -n "$ENTWURF" ] && gh release delete "$ENTWURF" --repo $REPO --yes >/dev/null 2>&1
     printf '\nNicht veröffentlicht. Einzelheiten stehen in:\n%s\n' "$LOG"
   fi
@@ -23,7 +24,7 @@ ende() {
   exit $c
 }
 trap ende EXIT
-trap 'exit 130' INT TERM
+trap 'exit 130' INT TERM HUP
 still() { "$@" >> "$LOG" 2>&1 || { tail -n 15 "$LOG"; halt "Fehlgeschlagen: $*"; }; }
 summe() { shasum -a 256 "$1" | cut -d' ' -f1; }
 
@@ -89,15 +90,28 @@ if [ -n "$LETZTE" ] && [ "$(printf '%s\n' "$WILL" "$LETZTE" | sort -V | tail -n 
 fi
 BETA=$(node -p "require('$Q/app/package.json').beta === true ? ' (Beta)' : ''")
 
-sag "2/5  RemoteLink $V$BETA bauen, das dauert ein paar Minuten"
+laeufe() { gh api "repos/$REPO/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].id // 0'; }
+stand() { gh api "repos/$REPO/actions/runs/$LAUF" --jq '"\(.status) \(.conclusion)"' 2>/dev/null || true; }
+if [ "${1:-}" != nur-bauen ]; then
+  sag "2/5  GitHub baut ab jetzt nebenher den Windows-Teil"
+  MAC="mac-teil-$(date +%Y%m%d%H%M%S)"; VORHER=$(laeufe) || halt "GitHub antwortet gerade nicht. Bitte noch einmal starten."
+  still gh workflow run release.yml --repo $REPO --ref main -f mac="$MAC" -f commit="$COMMIT" -f version="$V"
+  L=$VORHER; i=0
+  while [ "$L" = "$VORHER" ]; do
+    i=$((i + 1)); [ $i -le 30 ] || halt "GitHub hat den Lauf nicht gestartet."
+    sleep 4; L=$(laeufe 2>/dev/null) || L=$VORHER
+  done
+  LAUF=$L; echo "     https://github.com/$REPO/actions/runs/$LAUF"
+fi
+
+sag "3/5  RemoteLink $V$BETA für den Mac bauen und prüfen, das dauert ein paar Minuten"
 cd "$Q/app"; rm -rf "$Q/dist"
 still npm ci --no-audit --no-fund
 still npm version "$V" --no-git-tag-version --allow-same-version
 still npm run dist:mac
 D="$Q/dist"; Z1="RemoteLink-Mac-$V-arm64.zip"; Z2="RemoteLink-Mac-$V-x64.zip"
 [ -f "$D/$Z1" ] && [ -f "$D/$Z2" ] || halt "Es fehlt eine der beiden Mac-Dateien."
-
-sag "3/5  Prüfen"
+echo "     gebaut, jetzt wird geprüft"
 still npm test
 for a in arm64 x64; do
   mkdir -p "$B/probe/$a"; still ditto -xk "$D/RemoteLink-Mac-$V-$a.zip" "$B/probe/$a"
@@ -125,28 +139,23 @@ if [ -n "$NORMAL" ]; then
   elif [ "$(fassung)" = "$NORMAL" ]; then still codesign --verify --deep --strict "$U"; echo "     Selbst-Update auf $NORMAL klappt"
   else halt "Das Selbst-Update hat nicht geklappt (Fassung danach: $(fassung))."; fi
 fi
-echo "     gebaut, Tests bestanden, App startet"
+echo "     Tests bestanden, App startet"
 if [ "${1:-}" = nur-bauen ]; then sag "Fertig gebaut, nichts hochgeladen: $D"; exit 0; fi
 
-sag "4/5  Zu GitHub hochladen"
-ENTWURF="mac-teil-$(date +%Y%m%d%H%M%S)"
+sag "4/5  Mac-App zu GitHub hochladen"
+case "$(stand)" in completed*) LAUF=""; halt "Der Windows-Teil ist bei GitHub fehlgeschlagen, siehe Adresse oben.";; esac
+SUM="$B/probe/summen.txt"; printf '%s  %s\n' "$(summe "$D/$Z1")" "$Z1" "$(summe "$D/$Z2")" "$Z2" > "$SUM"
+ENTWURF=$MAC
 still gh release create "$ENTWURF" "$D/$Z1" "$D/$Z2" --repo $REPO --draft --prerelease --target "$COMMIT" --title "Mac-Teil $V (wird automatisch gelöscht)" --notes "Zwischenablage von mac-bauen.command"
-VORHER=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].id // 0')
-still gh workflow run release.yml --repo $REPO --ref main -f mac="$ENTWURF" -f commit="$COMMIT" -f version="$V" -f summen="$(summe "$D/$Z1")  $Z1;$(summe "$D/$Z2")  $Z2"
+still gh release upload "$ENTWURF" "$SUM" --repo $REPO # zuletzt: das Zeichen für GitHub, dass alles da ist
 
-sag "5/5  GitHub baut den Windows-Teil, unterschreibt und veröffentlicht (etwa 5 bis 10 Minuten)"
-LAUF=$VORHER; i=0
-while [ "$LAUF" = "$VORHER" ]; do
-  i=$((i + 1)); [ $i -le 30 ] || halt "GitHub hat die Veröffentlichung nicht gestartet."
-  sleep 4; LAUF=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?event=workflow_dispatch&per_page=1" --jq '.workflow_runs[0].id // 0' 2>/dev/null) || LAUF=$VORHER
-done
-echo "     https://github.com/$REPO/actions/runs/$LAUF"
+sag "5/5  GitHub unterschreibt und veröffentlicht"
 S=""; i=0
 while [ "${S%% *}" != completed ]; do
-  i=$((i + 1)); [ $i -le 180 ] || { ENTWURF=""; halt "GitHub braucht ungewöhnlich lange. Der Lauf geht dort weiter, siehe Adresse oben."; }
-  sleep 15; printf '.'; S=$(gh api "repos/$REPO/actions/runs/$LAUF" --jq '"\(.status) \(.conclusion)"' 2>/dev/null) || S=""
+  i=$((i + 1)); [ $i -le 270 ] || { ENTWURF=""; LAUF=""; halt "GitHub braucht ungewöhnlich lange. Der Lauf geht dort weiter, siehe Adresse oben."; }
+  sleep 10; printf '.'; S=$(stand)
 done
-echo
+echo; LAUF=""
 [ "$S" = "completed success" ] || halt "Die Veröffentlichung bei GitHub ist fehlgeschlagen, siehe Adresse oben."
 ENTWURF=""
 sag "Fertig: RemoteLink $V$BETA ist veröffentlicht."
