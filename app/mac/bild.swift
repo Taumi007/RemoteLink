@@ -325,9 +325,6 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
   // Der Ton braucht eine eigene Aufnahme: Ausgenommene Fenster würden den Ton von RemoteLink wieder hereinholen
   func listen(_ c: SCShareableContent, _ d: SCDisplay) async throws {
     let apps = c.applications.filter { $0.processID == wish.pid }
-    if ProcessInfo.processInfo.environment["REMOTELINK_BILD_LOG"] != nil {
-      FileHandle.standardError.write(Data("Ton ohne \(apps.map { "\($0.processID) \($0.bundleIdentifier)" }), alle: \(c.applications.map { "\($0.processID) \($0.bundleIdentifier)" })\n".utf8))
-    }
     let f = SCStreamConfiguration()
     f.capturesAudio = true; f.sampleRate = 48000; f.channelCount = 2
     f.width = 16; f.height = 16; f.minimumFrameInterval = CMTime(value: 1, timescale: 1)

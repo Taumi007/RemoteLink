@@ -3,6 +3,8 @@
 // die Webcam in einer zweiten. Immer nur eine Aufnahme zugleich.
 const { spawn } = require('child_process'); const { app, BrowserWindow, desktopCapturer, ipcMain, screen, session, powerSaveBlocker } = require('electron'); const fs = require('fs'); const fsp = fs.promises; const os = require('os'); const path = require('path');
 const { Mov, repair } = require('./mov'); const { safeName } = require('./transfer'); const isWin = process.platform === 'win32'; const isMac = process.platform === 'darwin';
+// Am Mac gibt sonst ein Hilfsprozess den Ton aus, den macOS nicht RemoteLink zuordnet: Eure Stimmen wären mit im Spielton
+if (isMac) app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess');
 // Der Hinweis soll am Monitor stehen, aber nicht in der Aufnahme. Das kann Windows ab 10 2004; am Mac lässt ihn unser Hilfsprogramm weg.
 const hides = isWin ? Number(os.release().split('.')[2]) >= 19041 : isMac;
 const MIN_FREE = 3e9; let cur = null; let ses = null; let o = { bg: () => '#16181c', changed: () => {} };
