@@ -84,7 +84,9 @@ jobs:
         run: |
           (cd files && sha256sum -c server-sha256.txt)
           grep -qx "version: $VERSION" files/latest.yml
-          gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "RemoteLink $VERSION" --generate-notes
+          # "beta": true in app/package.json: nur zum Selbstladen, die automatischen Updates übergehen sie
+          beta=(); [ "$(jq -r .beta quelle/app/package.json)" = true ] && beta=(--prerelease)
+          gh release create "v$VERSION" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "RemoteLink $VERSION${beta:+ Beta}" --generate-notes "${beta[@]}"
         env:
           VERSION: ${{ needs.version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
