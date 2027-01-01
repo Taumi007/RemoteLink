@@ -186,7 +186,7 @@ func setCustom(id string, m dispMode) error {
 		return pathConfig(id, func(p *dispPath, s *dispModeInfo) { s.W, s.H, p.Scaling = uint32(m.W), uint32(m.H), 4 }, 0)
 	})
 	if err != nil {
-		return fmt.Errorf("Der Monitor dort bietet keine passende Auflösung an (%d×%d: %v)", m.W, m.H, err)
+		return fmt.Errorf("Der Monitor dort bietet keine passende Auflösung an. Lege sie dort in der Grafiksoftware als eigene Auflösung an, z. B. %d×%d, dann nimmt RemoteLink sie. (%v)", m.W, m.H, err)
 	}
 	return nil
 }
