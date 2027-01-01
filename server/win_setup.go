@@ -9,15 +9,16 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"unicode/utf8"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc/mgr"
 )
 
 const mini = true
@@ -120,7 +121,103 @@ func addresses() string {
 	return strings.Join(out, ", ")
 }
 
+// setPassword richtet den Server mit neuem Passwort ein. Port 0 behält den bisherigen.
+func setPassword(pw string, port int) error {
+	c := Config{Salt: make([]byte, 16), Port: defaultPort, Strong: true}
+	if old, err := loadConfig(filepath.Join(dataDir(), "server.json")); err == nil {
+		c.Port, c.ViewOnly = old.Port, old.ViewOnly
+	}
+	if _, err := rand.Read(c.Salt); err != nil {
+		return err
+	}
+	if port != 0 {
+		c.Port = port
+	}
+	c.Key = deriveKey(pw, c.Salt)
+	return installConfig(c)
+}
+
+func installConfig(c any) error {
+	j, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp("", "remotelink-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(j)
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return install(f.Name())
+}
+
+// silent richtet ohne Fenster und ohne Rückfrage ein, zum Beispiel über psexec. Das Ergebnis steht im
+// Exitcode und auf Wunsch in einer Datei.
+func silent(args []string) error {
+	o, err := parseSilent(args)
+	if o.Result != "" { // ein altes "ok" darf nicht stehen bleiben
+		if e := os.Remove(o.Result); e != nil && !os.IsNotExist(e) {
+			return e
+		}
+	}
+	if err == nil {
+		err = silentRun(o)
+	}
+	if o.Result != "" {
+		msg := "ok"
+		if err != nil {
+			msg = err.Error()
+		}
+		if e := os.WriteFile(o.Result, []byte(msg), 0o600); err == nil {
+			err = e
+		}
+	}
+	return err
+}
+
+func silentRun(o silentOpts) error {
+	// Zuerst die Datei: Das Passwort soll auch nach einem Fehler nicht liegen bleiben
+	if o.PasswordFile != "" {
+		pw, err := takePassword(o.PasswordFile)
+		if err != nil {
+			return err
+		}
+		o.Password = pw
+	}
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("Administratorrechte fehlen: %w", err)
+	}
+	m.Disconnect()
+	if o.Uninstall {
+		if exe, err := os.Executable(); err == nil && strings.EqualFold(filepath.Dir(exe), progDir()) {
+			return errors.New("Zum Entfernen bitte eine Kopie aus einem anderen Ordner starten, Windows kann ein laufendes Programm nicht löschen.")
+		}
+		return uninstall()
+	}
+	if o.Password != "" {
+		return setPassword(o.Password, o.Port)
+	}
+	if !installed() {
+		return errors.New("Auf diesem PC ist noch kein Server eingerichtet. Bitte ein Passwort angeben.")
+	}
+	if o.Port == 0 {
+		return install("-")
+	}
+	return installConfig(map[string]int{"port": o.Port})
+}
+
 func setup() error {
+	// "setup" übergibt das Fenster sich selbst, wenn es nach Administratorrechten gefragt hat
+	if a := os.Args[1:]; len(a) > 1 || len(a) == 1 && a[0] != "setup" {
+		return silent(a)
+	}
 	runtime.LockOSThread()
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		exe, err := os.Executable()
@@ -247,41 +344,16 @@ func (w *setupWin) save() {
 		w.start("Wird aktualisiert …", func() error { return install("-") }, "Fertig. Der Server ist aktuell und läuft.")
 		return
 	}
-	if utf8.RuneCountInString(a) < 14 {
-		w.say("Das Passwort braucht mindestens 14 Zeichen, zum Beispiel vier Wörter.", true)
+	if err := checkPassword(a); err != nil {
+		w.say(err.Error(), true)
 		return
 	}
 	if a != b {
 		w.say("Die beiden Passwörter sind nicht gleich.", true)
 		return
 	}
-	w.start("Wird eingerichtet …", func() error {
-		c := Config{Salt: make([]byte, 16), Port: defaultPort, Strong: true}
-		if old, err := loadConfig(filepath.Join(dataDir(), "server.json")); err == nil {
-			c.Port, c.ViewOnly = old.Port, old.ViewOnly
-		}
-		if _, err := rand.Read(c.Salt); err != nil {
-			return err
-		}
-		c.Key = deriveKey(a, c.Salt)
-		j, err := json.Marshal(c)
-		if err != nil {
-			return err
-		}
-		f, err := os.CreateTemp("", "remotelink-*.json")
-		if err != nil {
-			return err
-		}
-		defer os.Remove(f.Name())
-		_, err = f.Write(j)
-		if e := f.Close(); err == nil {
-			err = e
-		}
-		if err != nil {
-			return err
-		}
-		return install(f.Name())
-	}, "Fertig. Der Server läuft und startet ab jetzt mit Windows. Dieses Fenster kannst du schließen.")
+	w.start("Wird eingerichtet …", func() error { return setPassword(a, 0) },
+		"Fertig. Der Server läuft und startet ab jetzt mit Windows. Dieses Fenster kannst du schließen.")
 }
 
 func (w *setupWin) proc(h, msg, wp, lp uintptr) uintptr {

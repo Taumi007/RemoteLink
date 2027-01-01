@@ -58,6 +58,25 @@ Die App selbst braucht Windows 10 oder neuer. Für ältere PCs gibt es `RemoteLi
 
 Bild, Maus, Tastatur, Ton, Zwischenablage und Dateiübertragung funktionieren wie beim normalen Server. Er arbeitet mit niedriger Priorität und weniger Bildern pro Sekunde, damit andere Programme Vorrang haben. Der Mini-Server sieht zweimal am Tag nach, ob es eine neue Version gibt, und baut sie ein, sobald niemand verbunden ist; dafür braucht der PC Internet. Auch eine neuere App stößt das beim Fernsteuern an. Versionen bis 1.8 können das noch nicht: einmal die neue Datei starten → **Aktualisieren**. Das geht auch später noch, wenn der PC kein Internet hat. Entfernen geht im selben Fenster.
 
+### Ohne Fenster einrichten
+Ab Version 1.17, zum Beispiel aus der Ferne über psexec. Es erscheint nie ein Fenster und keine Rückfrage, der Aufruf braucht deshalb schon Administratorrechte. Ältere Fassungen öffnen mit diesen Parametern das normale Fenster.
+
+| Aufruf | Wirkung |
+| --- | --- |
+| `/silent /passwordfile=C:\pw.txt` | einrichten; das Passwort steht als einzige Zeile in der Datei |
+| `/silent "/password=vier Wörter …"` | einrichten; das Passwort ist dabei kurz in der Prozessliste zu sehen |
+| `/silent` | vorhandenen Server aktualisieren, Passwort und Einstellungen bleiben |
+| `/silent /uninstall` | Server entfernen |
+
+- Die Passwortdatei wird nach dem Lesen gelöscht, auch wenn die Einrichtung danach scheitert. Bei Umlauten als UTF-8 speichern.
+- `/port=5980` legt den Port fest. Ohne Angabe bleibt der bisherige.
+- `/result=C:\ergebnis.txt` schreibt `ok` oder den Fehlertext in eine Datei (UTF-8). Der Exitcode ist 0, bei einem Fehler 1.
+- Pfade immer vollständig angeben, sie gelten auf dem alten PC.
+
+```bat
+psexec \\MUSIK-PC -s -c RemoteLink-Mini-Server-1.17.0-Windows7.exe /silent /passwordfile=C:\pw.txt /result=C:\ergebnis.txt
+```
+
 Windows 7 bekommt keine Sicherheitsupdates mehr. Solche PCs nur im eigenen Netz betreiben und nie direkt aus dem Internet erreichbar machen.
 
 ## Einen Mac freigeben
