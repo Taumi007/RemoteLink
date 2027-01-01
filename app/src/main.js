@@ -77,7 +77,8 @@ app.on('open-url', (e, url) => { e.preventDefault(); app.whenReady().then(() => 
 const updateMode = () => store.settings().updates || (store.settings().autoUpdate === false ? 'off' : 'notify');
 const view = () => ({ ...store.settings(), features: features.get(), updates: updateMode(), stay: store.settings().stay !== false, autostart: !!store.settings().autostart });
 function startTray() { if (features.on('tray') && view().stay) { try { tray.start({ bg, icon, webPreferences, open: showHome, tv: () => features.on('tv') }); } catch (e) { logErr(e); } } else tray.stop(); }
-function applyAutostart() { if (app.isPackaged && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: view().autostart && features.on('tray'), args: ['--tray'] }); }
+const PROBE = !!process.env.REMOTELINK_PROBE; // Probestart beim Bauen: nichts am System eintragen
+function applyAutostart() { if (app.isPackaged && !PROBE && process.platform !== 'linux') app.setLoginItemSettings({ openAtLogin: view().autostart && features.on('tray'), args: ['--tray'] }); }
 
 // --- Schnittstelle zur Oberfläche; Fehler kommen als {error} zurück ---
 const isHome = (e) => home && e.sender === home.webContents;
@@ -219,7 +220,7 @@ app.whenReady().then(() => {
   if (isMac && app.isPackaged && !hidden && !app.isInApplicationsFolder() && !store.settings().moveAsked) {
     dialog.showMessageBox({ type: 'question', message: 'RemoteLink in den Ordner „Programme“ verschieben?', detail: 'Nur dort funktionieren automatische Updates zuverlässig. RemoteLink startet danach neu.', buttons: ['Verschieben', 'Nicht jetzt'], defaultId: 0, cancelId: 1 }).then((r) => { store.setSettings({ moveAsked: true }); if (r.response === 0) app.moveToApplicationsFolder({ conflictHandler: () => true }); }).catch(logErr);
   }
-  applyAutostart(); if (app.isPackaged) app.setAsDefaultProtocolClient('remotelink');
+  applyAutostart(); if (app.isPackaged && !PROBE) app.setAsDefaultProtocolClient('remotelink');
   if (app.isPackaged) share.autoUpdate();
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => {

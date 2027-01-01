@@ -125,3 +125,9 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 Die Seite für Fernseher liegt in `server/cast/`; nach Änderungen an `cast.mjs` `node build/castpage.js` ausführen.
 
 Neue Version veröffentlichen: auf `main` pushen. GitHub baut, testet und veröffentlicht automatisch und zählt die letzte Stelle der Versionsnummer hoch. Für einen größeren Sprung vorher `version` in `app/package.json` erhöhen. Änderungen nur am README lösen nichts aus.
+
+Hat GitHub gerade keinen freien Mac, baut `app/build/mac-bauen.command` den Mac-Teil auf dem eigenen Mac und stößt die Veröffentlichung an. Windows-Teil und Unterschrift macht weiterhin GitHub. Einmal im Terminal einrichten, danach genügt ein Doppelklick auf „RemoteLink veröffentlichen“ am Schreibtisch:
+
+```bash
+f=~/Desktop/"RemoteLink veröffentlichen.command"; curl -fsSL https://raw.githubusercontent.com/Taumi007/RemoteLink/main/app/build/mac-bauen.command -o "$f" && chmod +x "$f" && open "$f"
+```
