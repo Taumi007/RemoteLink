@@ -10,11 +10,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: server/go.mod, cache-dependency-path: server/go.sum }
-      - run: go test -v -timeout 4m -run WindowsVmon .
+      - run: go test -v -timeout 4m -run WindowsProbe .
         working-directory: server
         env: { VMONTEST: 1 }
       - if: always()
         shell: pwsh
         run: |
-          Get-PnpDevice -Class Display,Monitor | ft -auto Status,Class,FriendlyName,InstanceId,Problem
-          Get-Content C:\Windows\INF\setupapi.dev.log -Tail 120 | select-string '!|Mtt|Exit status'
+          Get-Process | ? MainWindowTitle | ft -auto ProcessName,MainWindowTitle
+          Add-Type -TypeDefinition 'using System;using System.Text;using System.Runtime.InteropServices;public class W{[DllImport("user32.dll")]static extern IntPtr GetTopWindow(IntPtr h);[DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,uint c);[DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);[DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr h,int[] r);[DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,StringBuilder s,int n);public static void L(){for(IntPtr h=GetTopWindow(IntPtr.Zero);h!=IntPtr.Zero;h=GetWindow(h,2)){if(!IsWindowVisible(h))continue;var s=new StringBuilder(99);GetClassName(h,s,99);var r=new int[4];GetWindowRect(h,r);Console.WriteLine(s+" "+string.Join(",",r));}}}'
+          [W]::L()
