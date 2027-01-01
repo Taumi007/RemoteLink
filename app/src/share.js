@@ -58,4 +58,4 @@ async function autoUpdate(tries = 0) {
     }
   } catch { again = 10; } finally { busy = false; if (again && tries < 100) setTimeout(() => autoUpdate(tries + 1), again * 60000); }
 }
-module.exports = { busy: () => busy, status, logins, install, configure, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };
+module.exports = { exe, busy: () => busy, status, logins, install, configure, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };

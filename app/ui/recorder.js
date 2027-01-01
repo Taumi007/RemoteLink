@@ -28,12 +28,15 @@ async function video(track, name, { fps, maxH }) {
 let nextId = 0;
 
 // --- Ton: unkomprimiert, Pausen werden zu Stille ---
+// stream fehlt: Die Abtastwerte kommen fertig vom Server-Programm der App (16 Bit, stereo)
+let fed = null;
 async function audio(stream, name, ch) {
-  const ctx = new AudioContext({ sampleRate: 48000 }); const dst = ctx.createMediaStreamDestination(); dst.channelCount = ch; ctx.createMediaStreamSource(stream).connect(dst); await ctx.resume(); const ar = new MediaStreamTrackProcessor({ track: dst.stream.getAudioTracks()[0] }).readable.getReader(); const pcm = new Pcm(48000, LAG / 1000, 0.4); let live = false; let sent = 0; let peak = 0;
-  (async () => { for (;;) { const { value: a, done } = await ar.read(); if (done) return; const l = new Float32Array(a.numberOfFrames); a.copyTo(l, { planeIndex: 0, format: 'f32-planar' }); let r = l; if (a.numberOfChannels > 1) { r = new Float32Array(l.length); a.copyTo(r, { planeIndex: 1, format: 'f32-planar' }); } a.close(); if (live) pcm.push(l, r); } })().catch((e) => console.log('Ton:', e.message));
+  const ctx = stream && new AudioContext({ sampleRate: 48000 }); let ar = null; if (ctx) { const dst = ctx.createMediaStreamDestination(); dst.channelCount = ch; ctx.createMediaStreamSource(stream).connect(dst); await ctx.resume(); ar = new MediaStreamTrackProcessor({ track: dst.stream.getAudioTracks()[0] }).readable.getReader(); } const pcm = new Pcm(48000, LAG / 1000, 0.4); let live = false; let sent = 0; let peak = 0;
+  if (!ar) fed = (d) => { if (!live) return; const s = new Int16Array(d.slice().buffer); const k = s.length >> 1; const l = new Float32Array(k); const r = new Float32Array(k); for (let i = 0; i < k; i++) { l[i] = s[i * 2] / 32768; r[i] = s[i * 2 + 1] / 32768; } pcm.push(l, r); };
+  else (async () => { for (;;) { const { value: a, done } = await ar.read(); if (done) return; const l = new Float32Array(a.numberOfFrames); a.copyTo(l, { planeIndex: 0, format: 'f32-planar' }); let r = l; if (a.numberOfChannels > 1) { r = new Float32Array(l.length); a.copyTo(r, { planeIndex: 1, format: 'f32-planar' }); } a.close(); if (live) pcm.push(l, r); } })().catch((e) => console.log('Ton:', e.message));
   const id = nextId++; send('track', id, json({ file: 'main', kind: 'audio', name, ch })); const put = () => { const d = pcm.take(N); const o = new Int16Array(N * ch); for (let i = 0; i < N; i++) for (let k = 0; k < ch; k++) { const v = d[k * N + i]; if (Math.abs(v) > peak) peak = Math.abs(v); o[i * ch + k] = Math.max(-32768, Math.min(32767, Math.round(v * 32767))); } send('audio', id, new Uint8Array(o.buffer)); sent++; };
   let iv; starts.push(() => { live = true; iv = setInterval(() => { const due = Math.floor((clock() - LAG) * 48 / N); while (sent < due) put(); }, 20); });
-  ends.push(async () => { clearInterval(iv); await new Promise((r) => setTimeout(r, LAG)); const due = Math.floor(stopAt * 48 / N); while (sent < due) put(); await ctx.close(); return { peak: { [name]: peak } }; });
+  ends.push(async () => { clearInterval(iv); await new Promise((r) => setTimeout(r, LAG)); const due = Math.floor(stopAt * 48 / N); while (sent < due) put(); await ctx?.close(); return { peak: { [name]: peak } }; });
 }
 
 const step = (s) => { console.log('Schritt:', s); say({ step: s }); }; const soon = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what} antwortet nicht`)), ms))]);
@@ -41,9 +44,9 @@ let stopAt = 0; async function main(o) {
   const none = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }; const q = { fps: o.fps, maxH: o.height || 9999 };
   if (o.screen || o.sound) {
     const get = (a) => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: o.fps } }, audio: a ? none : false }); let m;
-    for (const a of o.sound && !o.tone ? [true, true, false] : [false]) { step(a ? 'Bildschirm und Ton' : 'Bildschirm'); try { m = await soon(get(a), a ? 8000 : 12000, a ? 'Der Ton' : 'Der Bildschirm'); break; } catch (e) { console.log('Aufnahme, Ton', a, e.name, e.message); if (!a) throw new Error('Der Bildschirm lässt sich nicht aufnehmen.'); } } const vt = m.getVideoTracks()[0]; vt.contentHint = 'motion'; vt.onended = () => say({ lost: true }); if (o.screen) step('Encoder'); if (o.screen) await video(vt, 'Bildschirm', q);
+    for (const a of o.sound && !o.tone && !o.fed ? [true, false] : [false]) { step(a ? 'Bildschirm und Ton' : 'Bildschirm'); try { m = await soon(get(a), a ? 8000 : 12000, a ? 'Der Ton' : 'Der Bildschirm'); break; } catch (e) { console.log('Aufnahme, Ton', a, e.name, e.message); if (!a) throw new Error('Der Bildschirm lässt sich nicht aufnehmen.'); } } const vt = m.getVideoTracks()[0]; vt.contentHint = 'motion'; vt.onended = () => say({ lost: true }); if (o.screen) step('Encoder'); if (o.screen) await video(vt, 'Bildschirm', q);
     let s = m.getAudioTracks().length ? new MediaStream(m.getAudioTracks()) : null; if (o.tone) { const c = new AudioContext(); const os = c.createOscillator(); const d = c.createMediaStreamDestination(); os.connect(d); os.start(); s = d.stream; }
-    if (o.sound) { step('Ton'); if (s) await audio(s, 'PC-Ton', 2); else say({ note: 'Der Ton dieses Geräts lässt sich nicht aufnehmen, das Bild schon.' }); }
+    if (o.sound) { step('Ton'); if (o.fed) await audio(null, 'PC-Ton', 2); else if (s) await audio(s, 'PC-Ton', 2); else say({ note: 'Der Ton dieses Geräts lässt sich nicht aufnehmen, das Bild schon.' }); }
   }
   // Das Mikrofon möglichst unbearbeitet; nur das Echo der Lautsprecher wird entfernt
   if (o.mic) try { step('Mikrofon'); await audio(await soon(navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 } }), 6000, 'Das Mikrofon'), 'Mikrofon', 1); } catch (e) { console.log('Mikrofon:', e.message); say({ note: 'Kein Mikrofon verfügbar, es wird ohne aufgenommen.' }); }
@@ -51,6 +54,7 @@ let stopAt = 0; async function main(o) {
   if (!starts.length) throw new Error('Auf diesem Gerät gibt es nichts aufzunehmen.'); say({ ready: true });
 }
 on(async (cmd) => {
+  if (cmd.pcm) { fed?.(cmd.pcm); return; }
   if (cmd.at) { begin = cmd.at; const go = () => { const d = -clock(); if (d > 0) { setTimeout(go, d > 30 ? d - 20 : 1); return; } starts.forEach((f) => f()); say({ began: true }); }; go(); }
   if (cmd.stop && !ended) { stopAt = clock(); ended = true; const r = await Promise.all(ends.map((f) => f())); say({ done: true, skipped: r.reduce((a, x) => a + (x.skipped || 0), 0), peak: Object.assign({}, ...r.map((x) => x.peak || {})) }); }
 });

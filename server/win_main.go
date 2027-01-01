@@ -80,6 +80,8 @@ func main() {
 		restoreDisplay()
 		restoreVmon()
 		err = runServer(filepath.Join(dataDir(), "server.json"))
+	case "spielton":
+		err = runGameAudio(os.Args[2:])
 	case "run":
 		err = runServer(os.Args[2])
 	case "selfupdate":

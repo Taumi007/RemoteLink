@@ -41,3 +41,4 @@ var vmon vmonHub
 func (vmonHub) hold(any, dispMode, bool) (bool, error) { return false, nil }
 func (vmonHub) free(any, bool)                         {}
 func (vmonHub) active() bool                           { return false }
+func runGameAudio([]string) error                      { return errors.New("nicht in der Miniversion") }
