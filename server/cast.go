@@ -387,7 +387,7 @@ func (s *Server) castSocket(c net.Conn, br *bufio.Reader, req *http.Request, key
 	t.setMode(reason)
 	log.Printf("Fernseher mit Einzelbildern: %s", reason)
 	w.writeMsg(1, []byte("ok"))
-	err = serveScreen(&frameConn{Conn: w, r: bufio.NewReader(w)}, t.monitor, true, true)
+	err = serveScreen(&frameConn{Conn: w, r: bufio.NewReader(w)}, t.monitor, nil, true)
 	log.Printf("Fernseher getrennt: %s %v", ip, err)
 }
 

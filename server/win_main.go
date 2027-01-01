@@ -67,6 +67,7 @@ func main() {
 	switch cmd {
 	case "service":
 		openLog(filepath.Join(dataDir(), "dienst.log"))
+		go leaveSafeMode()
 		err = svc.Run(svcName, &service{})
 	case "agent":
 		asAgent = true
@@ -486,6 +487,7 @@ func uninstall() error {
 	}
 	run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+fwRule)
 	removeVmon()
+	leaveSafeMode()
 	if b, err := os.ReadFile(filepath.Join(dataDir(), "sas-gesetzt")); err == nil {
 		if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`, registry.SET_VALUE); err == nil {
 			if string(b) == "0" {

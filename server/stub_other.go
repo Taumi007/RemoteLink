@@ -152,6 +152,11 @@ func askUser(_, text string, _ time.Duration) bool {
 	log.Print(text)
 	return os.Getenv("ASK") == "ja"
 }
+func endKey(on bool, _ func()) { log.Printf("Taste zum Beenden: %v", on) }
+func restartPC(safe bool, t string) error {
+	log.Printf("Neustart (abgesichert %v): %s", safe, t)
+	return nil
+}
 func launchApp(args ...string) error {
 	if args[0] == "--cast-source" {
 		return errors.New("nicht unterstützt")

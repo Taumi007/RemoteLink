@@ -6,7 +6,7 @@ package main
 
 import "errors"
 
-func serveGame(*frameConn, bool) error { return errors.New("nicht in der Miniversion") }
-func serveBench(*frameConn) error      { return errors.New("nicht in der Miniversion") }
-func padDriver() bool                  { return false }
-func installPadDriver() error          { return errors.New("nicht in der Miniversion") }
+func serveGame(*frameConn, *rights) error { return errors.New("nicht in der Miniversion") }
+func serveBench(*frameConn) error         { return errors.New("nicht in der Miniversion") }
+func padDriver() bool                     { return false }
+func installPadDriver() error             { return errors.New("nicht in der Miniversion") }

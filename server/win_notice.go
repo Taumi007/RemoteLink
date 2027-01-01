@@ -5,6 +5,7 @@ package main
 import (
 	"log"
 	"runtime"
+	"strings"
 	"time"
 	"unsafe"
 
@@ -94,7 +95,7 @@ func showNotice(t string, d time.Duration) error {
 	noticeText, _ = windows.UTF16FromString("RemoteLink\n" + t)
 	area := [4]int32{0, 0, int32(metric(0)), int32(metric(1))}
 	pSysParams.Call(48, 0, uintptr(unsafe.Pointer(&area)), 0) // ohne Taskleiste
-	w, ht := int32(430), int32(76)
+	w, ht := int32(430), int32(76+24*strings.Count(t, "\n"))
 	h, _, e := pCreateWindow.Call(0x8|0x20|0x80|0x80000|0x8000000, uintptr(unsafe.Pointer(noticeClass)), 0, 0x80000000,
 		uintptr(area[2]-w-16), uintptr(area[3]-ht-16), uintptr(w), uintptr(ht), 0, 0, inst, 0)
 	if h == 0 {

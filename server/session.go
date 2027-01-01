@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -154,6 +156,82 @@ func (g *grants) use(id string, end func()) func() {
 		x.last = time.Now()
 		g.mu.Unlock()
 	}
+}
+
+// end zieht eine Erlaubnis zurück und trennt alles, was darüber läuft.
+func (g *grants) end(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if x := g.m[id]; x != nil {
+		delete(g.m, id)
+		for _, f := range x.open {
+			go f()
+		}
+	}
+}
+
+// Ein Neustart, den der Besuch selbst ausgelöst hat, soll seine Sitzung nicht beenden. Dafür wird die
+// Erlaubnis kurz auf die Platte gelegt, lesbar nur für Administratoren, und beim Start wieder gelöscht.
+type keptGrant struct {
+	SID, IP string
+	Key     []byte
+	View    bool
+	Invite  bool
+	Created time.Time
+	Until   time.Time
+}
+
+func (g *grants) keep(id, ip, file string) error {
+	g.mu.Lock()
+	x := g.m[id]
+	g.mu.Unlock()
+	if x == nil {
+		return errors.New("Die Erlaubnis für diese Sitzung ist abgelaufen.")
+	}
+	b, err := json.Marshal(keptGrant{id, ip, x.key, x.view, !x.invite.IsZero(), x.created, time.Now().Add(20 * time.Minute)})
+	if err != nil {
+		return err
+	}
+	return writeSafe(file, b)
+}
+
+func (g *grants) restore(file string) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return
+	}
+	os.Remove(file)
+	var k keptGrant
+	if json.Unmarshal(b, &k) != nil || len(k.Key) != 32 || time.Now().After(k.Until) {
+		return
+	}
+	x := &grant{key: k.Key, last: time.Now(), created: k.Created, ip: k.IP, view: k.View, open: map[int]func(){}}
+	if k.Invite {
+		x.invite = k.Created
+	}
+	g.mu.Lock()
+	g.m[k.SID] = x
+	g.mu.Unlock()
+}
+
+// restart startet den PC neu, auf Wunsch im abgesicherten Modus mit Netzwerk.
+func (s *Server) restart(v *visitor, safe bool) error {
+	file := filepath.Join(filepath.Dir(s.cfg.path), "neustart.json")
+	if v.sid != "" {
+		if err := s.grants.keep(v.sid, v.host, file); err != nil {
+			return err
+		}
+	}
+	n := v.name
+	if n == "" {
+		n = v.host
+	}
+	log.Printf("Neustart gewünscht von %s (abgesichert: %v)", v.host, safe)
+	if err := restartPC(safe, n+" startet diesen PC über RemoteLink neu."); err != nil {
+		os.Remove(file)
+		return err
+	}
+	return nil
 }
 
 func (g *grants) drop(id string) {

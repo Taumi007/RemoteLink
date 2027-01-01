@@ -52,6 +52,7 @@ type Config struct {
 	// Anmeldungen aufschreiben und am Bildschirm melden
 	Notify bool `json:"notify"`
 	Strong bool `json:"strong"` // Passwort erfüllt die heutige Mindestlänge
+	Panel  bool `json:"panel"`  // auch bei Anmeldung mit dem Passwort ein Fenster zeigen, wer verbunden ist
 	path   string
 }
 
@@ -258,7 +259,8 @@ type Server struct {
 	connMu sync.Mutex
 	conns  map[net.Conn]string // mit dem Passwort angemeldet
 	next   atomic.Value        // Mini-Server: Version, die eingebaut werden soll
-	preAu  chan struct{}       // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
+	people *people
+	preAu  chan struct{} // begrenzt gleichzeitige, noch nicht angemeldete Verbindungen
 }
 
 func serve(cfg *Config) error {
@@ -269,6 +271,8 @@ func serve(cfg *Config) error {
 	}
 	s := &Server{cfg: cfg, fp: fp, guard: guard{m: map[string]*guardEntry{}}, cast: newCastHub(), grants: grants{m: map[string]*grant{}}, preAu: make(chan struct{}, 64), fixed: fixed, book: newBook(cfg.Notify, dir), conns: map[net.Conn]string{}}
 	s.guard.strict = cfg.Notify
+	s.people = newPeople(cfg, s.grants.end)
+	s.grants.restore(filepath.Join(dir, "neustart.json"))
 	s.pwKey.Store(cfg.Key)
 	s.strong.Store(cfg.Strong)
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
@@ -321,6 +325,7 @@ type clientHello struct {
 	View    bool   `json:"view"`
 	Beta    bool   `json:"beta"` // bei "remote-update": auch Vorabversionen
 	Port    int    `json:"port"` // eigener Port bei "offer"
+	CV      int    `json:"cv"`   // 2 = verbindet sich nach „Beendet“ nicht von selbst neu
 }
 
 func (s *Server) handle(raw net.Conn, tc *tls.Config) {
@@ -371,7 +376,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	// Programme auf diesem PC dürfen den eigenen Bildschirm auf einen Fernseher schicken. Webseiten im
 	// Browser kommen hier nicht hin, weil sie dieses Protokoll nicht sprechen können.
-	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" || h.Type == "invite" || h.Type == "logins" {
+	if h.Type == "cast-local" || h.Type == "cast-source" || h.Type == "update" || h.Type == "invite" || h.Type == "logins" || h.Type == "panel" {
 		if !ip.IsLoopback() {
 			return
 		}
@@ -381,6 +386,14 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			if err := s.inviteControl(c, &h); err != nil {
 				log.Printf("Einladung: %v", err)
 			}
+			return
+		case "panel":
+			release()
+			if c.writeJSON(map[string]any{"ok": true}) != nil {
+				return
+			}
+			raw.SetDeadline(time.Time{})
+			s.people.servePanel(c)
 			return
 		case "logins":
 			c.writeJSON(map[string]any{"ok": true, "list": s.book.entries()})
@@ -422,9 +435,13 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			c.writeJSON(res)
 			return
 		}
-		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors(), "viewOnly": s.cfg.ViewOnly, "allowAsk": s.cfg.AllowAsk, "allowSession": s.cfg.AllowSession, "notify": s.cfg.Notify, "strong": s.strong.Load()}) == nil {
+		if c.writeJSON(map[string]any{"ok": true, "monitors": listMonitors(), "viewOnly": s.cfg.ViewOnly, "allowAsk": s.cfg.AllowAsk, "allowSession": s.cfg.AllowSession, "notify": s.cfg.Notify, "strong": s.strong.Load(), "panel": s.cfg.Panel}) == nil {
 			s.castControl(c)
 		}
+		return
+	}
+	if d := s.people.barred(host, h.CV >= 2); d > 0 && (h.Type == "ask" || h.Type == "offer") {
+		c.writeJSON(map[string]any{"ok": false, "error": "denied"})
 		return
 	}
 	if h.Type == "ask" {
@@ -461,6 +478,10 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	}
 	s.guard.result(host, true)
 	release()
+	if d := s.people.barred(host, h.CV >= 2); d > 0 && h.Type != "test" {
+		c.writeJSON(map[string]any{"ok": false, "error": "ended", "wait": int(d.Seconds()) + 1})
+		return
+	}
 	viewOnly := s.cfg.ViewOnly
 	if h.SID != "" {
 		view, ok := s.grants.claim(h.SID, host)
@@ -471,8 +492,17 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		viewOnly = viewOnly || view
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
+	var who *visitor
+	may := newRights(!viewOnly)
+	switch h.Type {
+	case "screen", "control", "audio", "game", "bench", "files", "voice":
+		v, leave := s.people.enter(host, h.Name, h.SID, h.Type, raw, !viewOnly)
+		defer leave()
+		who, may = v, v.rights
+		viewOnly = may.look()
+	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "talk": !mini, "rights": may.info(), "safeMode": !mini && !viewOnly && isService(), "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -498,9 +528,9 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 	var err error
 	switch h.Type {
 	case "screen":
-		err = serveScreen(c, h.Monitor, viewOnly, false)
+		err = serveScreen(c, h.Monitor, may, false)
 	case "control":
-		err = s.serveControl(c, viewOnly, h.SID == "", host)
+		err = s.serveControl(c, who, h.SID == "")
 	case "audio":
 		if t, ok := raw.(*net.TCPConn); ok { // Ton darf sich unterwegs nicht anstauen
 			t.SetWriteBuffer(16 << 10)
@@ -510,15 +540,17 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		if h.Type == "bench" {
 			err = serveBench(c)
 		} else {
-			err = serveGame(c, viewOnly)
+			err = serveGame(c, may)
 		}
 	case "remote-update":
 		if h.SID == "" && !viewOnly {
 			err = s.remoteUpdate(c, h.Beta)
 		}
+	case "voice":
+		err = s.people.serveVoice(c, who)
 	case "files":
-		if viewOnly {
-			c.writeJSON(map[string]any{"ok": false, "error": "Dieser PC erlaubt nur Zuschauen."})
+		if !may.files.Load() {
+			c.writeJSON(map[string]any{"ok": false, "error": "Dateien sind für diese Sitzung am anderen PC nicht erlaubt."})
 			return
 		}
 		err = serveFiles(c)
@@ -533,13 +565,17 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 
 // ---- Steuerkanal ----
 
-func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host string) error {
+func (s *Server) serveControl(c *frameConn, who *visitor, byPassword bool) error {
+	host, may := who.host, who.rights
 	stop := make(chan struct{})
 	defer close(stop)
-	if !viewOnly {
-		cancel := clip.subscribe(func(t string) { c.writeJSON(map[string]any{"ev": "clipboard", "text": t}) })
-		defer cancel()
-	}
+	defer c.startQueue(256)()
+	defer s.people.listen(who, c)()
+	defer clip.subscribe(func(t string) {
+		if may.clip.Load() {
+			c.writeJSON(map[string]any{"ev": "clipboard", "text": t})
+		}
+	})()
 	go func() {
 		last := ""
 		tick := time.NewTicker(time.Second)
@@ -582,25 +618,47 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 	}()
 	for {
 		var m struct {
-			Op   string `json:"op"`
-			Key  []byte `json:"key"`
-			Text string `json:"text"`
-			On   bool   `json:"on"`
-			Mon  string `json:"monitor"`
-			W    int    `json:"w"`
-			H    int    `json:"h"`
-			Hz   int    `json:"hz"`
-			Auto bool   `json:"auto"`
+			Op   string  `json:"op"`
+			Key  []byte  `json:"key"`
+			Text string  `json:"text"`
+			On   bool    `json:"on"`
+			Mon  string  `json:"monitor"`
+			W    int     `json:"w"`
+			H    int     `json:"h"`
+			Hz   int     `json:"hz"`
+			Auto bool    `json:"auto"`
+			Safe bool    `json:"safe"`
+			Draw drawing `json:"draw"`
 		}
 		if err := c.readJSON(&m, maxFrame); err != nil {
 			return err
 		}
-		if viewOnly {
+		switch m.Op { // geht auch beim Zusehen
+		case "chat":
+			s.people.chatFrom(who, m.Text)
+			continue
+		case "call":
+			s.people.callFrom(who, m.On)
+			continue
+		case "draw":
+			s.people.draw(who, &m.Draw)
+			continue
+		case "clipboard":
+			if may.clip.Load() {
+				clip.set(m.Text)
+			}
+			continue
+		}
+		if may.look() {
 			continue
 		}
 		switch m.Op {
-		case "clipboard":
-			clip.set(m.Text)
+		case "restart":
+			r := map[string]any{"ev": "restart", "ok": true}
+			if err := s.restart(who, m.Safe); err != nil {
+				r["ok"], r["text"] = false, err.Error()
+			}
+			c.writeJSON(r)
 		case "sas":
 			if err := sendSAS(); err != nil {
 				c.writeJSON(map[string]any{"ev": "error", "text": err.Error()})

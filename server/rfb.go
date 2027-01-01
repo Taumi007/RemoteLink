@@ -64,7 +64,8 @@ func (s *screenSession) poke() {
 	}
 }
 
-func serveScreen(c *frameConn, monitor string, viewOnly, drawCursor bool) error {
+// serveScreen mit may = nil zeigt nur.
+func serveScreen(c *frameConn, monitor string, may *rights, drawCursor bool) error {
 	keepAwake(true)
 	defer keepAwake(false)
 	c.Write([]byte("RFB 003.008\n"))
@@ -95,10 +96,10 @@ func serveScreen(c *frameConn, monitor string, viewOnly, drawCursor bool) error 
 	c.Write(append(b, name...))
 
 	s := &screenSession{c: c, wake: make(chan struct{}, 1), quality: 6, noCursor: drawCursor}
-	in := newInput(cap)
+	in := newGate(may, func() Input { return newInput(cap) })
 	defer in.ReleaseAll()
 	errc := make(chan error, 1)
-	go func() { errc <- s.reader(in, viewOnly) }()
+	go func() { errc <- s.reader(in) }()
 	werr := s.writer(cap, w, h)
 	c.Close()
 	rerr := <-errc
@@ -120,7 +121,7 @@ func grabRetry(cap Capturer) (w, h int, pix []byte, err error) {
 
 var errClosed = errors.New("beendet")
 
-func (s *screenSession) reader(in Input, viewOnly bool) error {
+func (s *screenSession) reader(in Input) error {
 	defer func() { s.mu.Lock(); s.closed = true; s.mu.Unlock(); s.poke() }()
 	r := s.c.r
 	var b [20]byte
@@ -170,9 +171,7 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 			if _, err := io.ReadFull(r, b[:7]); err != nil {
 				return err
 			}
-			if !viewOnly {
-				in.Key(binary.BigEndian.Uint32(b[3:]), b[0] != 0)
-			}
+			in.Key(binary.BigEndian.Uint32(b[3:]), b[0] != 0)
 			s.poke()
 		case 5:
 			if _, err := io.ReadFull(r, b[:5]); err != nil {
@@ -185,9 +184,7 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 				}
 				mask = mask&0x7f | int(b[5]&3)<<7
 			}
-			if !viewOnly {
-				in.Pointer(mask, int(binary.BigEndian.Uint16(b[1:])), int(binary.BigEndian.Uint16(b[3:])))
-			}
+			in.Pointer(mask, int(binary.BigEndian.Uint16(b[1:])), int(binary.BigEndian.Uint16(b[3:])))
 			s.poke()
 		case 6:
 			if _, err := io.ReadFull(r, b[:7]); err != nil {
@@ -207,17 +204,13 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 			if _, err := io.ReadFull(r, b[:3]); err != nil {
 				return err
 			}
-			if !viewOnly {
-				in.Scan(binary.BigEndian.Uint16(b[1:]), b[0] != 0)
-			}
+			in.Scan(binary.BigEndian.Uint16(b[1:]), b[0] != 0)
 			s.poke()
 		case 252: // eigene Erweiterung: Rad mit feinen Schritten
 			if _, err := io.ReadFull(r, b[:4]); err != nil {
 				return err
 			}
-			if !viewOnly {
-				in.Wheel(int(int16(binary.BigEndian.Uint16(b[0:]))), int(int16(binary.BigEndian.Uint16(b[2:]))))
-			}
+			in.Wheel(int(int16(binary.BigEndian.Uint16(b[0:]))), int(int16(binary.BigEndian.Uint16(b[2:]))))
 			s.poke()
 		case 253: // eigene Erweiterung: Video für bewegte Bereiche (Codecs; 0 = aus, 128 = Bild ruht)
 			if _, err := io.ReadFull(r, b[:1]); err != nil {

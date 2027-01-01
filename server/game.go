@@ -155,7 +155,7 @@ func (g *gameSession) json(v any) error {
 	return g.c.writeFrame(append([]byte{0}, b...))
 }
 
-func serveGame(c *frameConn, viewOnly bool) error {
+func serveGame(c *frameConn, may *rights) error {
 	keepAwake(true)
 	defer keepAwake(false)
 	defer gameBoost()()
@@ -165,7 +165,7 @@ func serveGame(c *frameConn, viewOnly bool) error {
 	}
 	stop := make(chan struct{})
 	errc := make(chan error, 1)
-	go func() { errc <- g.reader(viewOnly); close(stop) }()
+	go func() { errc <- g.reader(may); close(stop) }()
 	go g.report(stop)
 	go g.cursor(stop)
 	err := g.loop(stop)
@@ -392,11 +392,16 @@ func (g *gameSession) cursor(stop chan struct{}) {
 	}
 }
 
-func (g *gameSession) reader(viewOnly bool) error {
-	in := newInput(nil)
-	defer in.ReleaseAll()
+func (g *gameSession) reader(may *rights) error {
 	pads := newPads(func(n int, big, small byte) { g.json(map[string]any{"rumble": []int{n, int(big), int(small)}}) })
 	defer pads.close()
+	in := newGate(may, func() Input { return newInput(nil) })
+	in.off = func() {
+		for i := 0; i < 4; i++ {
+			pads.remove(i)
+		}
+	}
+	defer in.ReleaseAll()
 	told := false
 	var pr prober
 	defer func() {
@@ -414,7 +419,7 @@ func (g *gameSession) reader(viewOnly bool) error {
 		}
 		switch b[0] {
 		case 1:
-			if !viewOnly && len(b) >= 11 {
+			if len(b) >= 11 {
 				i16 := func(o int) int { return int(int16(binary.BigEndian.Uint16(b[o:]))) }
 				in.Move(i16(1), i16(3), i16(5))
 				if x, y := i16(7), i16(9); x != 0 || y != 0 {
@@ -423,7 +428,7 @@ func (g *gameSession) reader(viewOnly bool) error {
 			}
 			continue
 		case 2:
-			if !viewOnly && len(b) >= 14 && b[1] < 4 {
+			if !may.look() && len(b) >= 14 && b[1] < 4 {
 				if err := pads.set(int(b[1]), b[2:14]); err != nil && !told {
 					told = true
 					g.json(map[string]any{"pad": err.Error()})
@@ -457,7 +462,7 @@ func (g *gameSession) reader(viewOnly bool) error {
 			}
 			g.mu.Unlock()
 		case "probe-on": // Messfenster für die Eingabe zeigen
-			if pr != nil || viewOnly {
+			if pr != nil || may.look() {
 				continue
 			}
 			g.mu.Lock()
