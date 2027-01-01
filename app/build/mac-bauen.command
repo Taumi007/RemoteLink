@@ -107,6 +107,24 @@ mkdir -p "$B/probe/daten"; echo '{"settings":{"updates":"off","startHidden":true
 REMOTELINK_PROBE=1 REMOTELINK_DATA="$B/probe/daten" "$B/probe/$A/RemoteLink.app/Contents/MacOS/RemoteLink" >> "$LOG" 2>&1 & APP=$!
 sleep 12; kill -0 $APP 2>/dev/null || { APP=""; halt "Die gebaute App startet nicht."; }
 kill $APP; wait $APP 2>/dev/null || true; APP=""
+# Selbst-Update: eine alte Fassung im Bauordner muss sich auf die letzte Veröffentlichung bringen (die installierte App bleibt unberührt)
+NORMAL=$(curl -fsSI -o /dev/null -w '%{redirect_url}' "https://github.com/$REPO/releases/latest") || NORMAL=""; NORMAL=${NORMAL##*/v}
+case "$NORMAL" in [0-9]*.[0-9]*.[0-9]*) ;; *) NORMAL="";; esac
+if [ -n "$NORMAL" ]; then
+  echo "     Selbst-Update wird geprüft, das kann zwei Minuten dauern"
+  U="$B/probe/alt/RemoteLink.app"; mkdir -p "$B/probe/alt" "$B/probe/daten2"
+  still npx electron-builder --mac dir "--$A" --publish never -c.extraMetadata.version=0.9.0 "-c.directories.output=$B/probe/bau"
+  still ditto "$(find "$B/probe/bau" -maxdepth 2 -name RemoteLink.app -type d | head -n 1)" "$U"
+  echo '{"settings":{"updates":"auto","startHidden":true},"connections":[]}' > "$B/probe/daten2/remotelink.json"
+  fassung() { plutil -extract CFBundleShortVersionString raw "$U/Contents/Info.plist" 2>/dev/null || true; }
+  REMOTELINK_PROBE=1 REMOTELINK_DATA="$B/probe/daten2" "$U/Contents/MacOS/RemoteLink" >> "$LOG" 2>&1 & APP=$!
+  i=0; while [ $i -lt 75 ] && kill -0 $APP 2>/dev/null; do i=$((i + 1)); sleep 2; done
+  kill $APP 2>/dev/null || true; wait $APP 2>/dev/null || true; APP=""
+  cat "$B/probe/daten2/fehler.log" >> "$LOG" 2>/dev/null || true
+  if grep -Eq 'HTTP (403|429)' "$B/probe/daten2/fehler.log" 2>/dev/null; then echo "     Selbst-Update nicht geprüft: GitHub nimmt von diesem Anschluss gerade keine Abfragen mehr an"
+  elif [ "$(fassung)" = "$NORMAL" ]; then still codesign --verify --deep --strict "$U"; echo "     Selbst-Update auf $NORMAL klappt"
+  else halt "Das Selbst-Update hat nicht geklappt (Fassung danach: $(fassung))."; fi
+fi
 echo "     gebaut, Tests bestanden, App startet"
 if [ "${1:-}" = nur-bauen ]; then sag "Fertig gebaut, nichts hochgeladen: $D"; exit 0; fi
 

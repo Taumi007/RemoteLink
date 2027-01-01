@@ -77,6 +77,7 @@ func main() {
 		cleanUpdate()
 		go unmuteAfterCrash()
 		restoreDisplay()
+		restoreVmon()
 		err = runServer(filepath.Join(dataDir(), "server.json"))
 	case "run":
 		err = runServer(os.Args[2])
@@ -484,6 +485,7 @@ func uninstall() error {
 		}
 	}
 	run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+fwRule)
+	removeVmon()
 	if b, err := os.ReadFile(filepath.Join(dataDir(), "sas-gesetzt")); err == nil {
 		if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`, registry.SET_VALUE); err == nil {
 			if string(b) == "0" {

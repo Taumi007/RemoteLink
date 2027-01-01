@@ -51,6 +51,9 @@ func places() []fileEntry {
 func listMonitors() []Monitor {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
+	if v, ok := fakeModes["V"]; ok {
+		return []Monitor{{"V", 0, 0, v.W, v.H, true}}
+	}
 	a, b := fakeModes["A"], fakeModes["B"]
 	return []Monitor{{"A", 0, 0, a.W, a.H, true}, {"B", a.W, 0, b.W, b.H, false}}
 }
@@ -75,6 +78,32 @@ func currentMode(id string) (dispMode, error) {
 		return m, errors.New("kein Monitor")
 	}
 	return m, nil
+}
+
+// Virtueller Monitor: VMON=none|off schaltet ihn im Testserver frei, NOMON=1: kein echter Monitor
+var fakeVmon = os.Getenv("VMON")
+
+func vmonState() string  { fakeMu.Lock(); defer fakeMu.Unlock(); return fakeVmon }
+func realMonitor() bool  { return os.Getenv("NOMON") == "" }
+func removeVmon()        {}
+func installVmon() error { fakeMu.Lock(); defer fakeMu.Unlock(); fakeVmon = "off"; return nil }
+func vmonOn(m dispMode) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	if fakeVmon == "none" {
+		return errors.New("Der Treiber für den virtuellen Monitor fehlt.")
+	}
+	fakeVmon, fakeModes["V"] = "on", m
+	return nil
+}
+func vmonOff() error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	if fakeVmon == "on" {
+		fakeVmon = "off"
+		delete(fakeModes, "V")
+	}
+	return nil
 }
 func listModes(id string) []dispMode {
 	if id == "B" {

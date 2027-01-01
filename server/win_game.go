@@ -377,6 +377,7 @@ func (g *gpuGame) openDup(w gameWish) error {
 		return err
 	}
 	g.i.Codec, _, g.i.Name = g.enc.Info()
+	g.i.Kbit = g.enc.rate
 	o1 := out.query(iidOutput1)
 	if o1 == 0 {
 		g.gpuPipe.close()

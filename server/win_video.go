@@ -301,6 +301,11 @@ func (e *mfEncoder) start(act com, codec byte, hw bool) error {
 		ot.setU32(mtProfile, 77)
 		err = e.t.try("Ausgabe", 16, 0, uintptr(ot), 0)
 	}
+	for err != nil && e.rate > 100000 { // so viel Datenrate kann dieser Encoder nicht
+		e.setRate(e.rate * 3 / 4)
+		ot.setU32(mtBitrate, uint32(e.rate)*1000)
+		err = e.t.try("Ausgabe", 16, 0, uintptr(ot), 0)
+	}
 	if err != nil {
 		return err
 	}

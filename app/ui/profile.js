@@ -16,12 +16,12 @@ export function form(p, change = () => {}) {
   const video = sel(p.video, [['auto', 'Automatisch'], ['h265', 'H.265 (bessere Qualität bei gleicher Datenmenge)'], ['h264', 'H.264 (läuft überall)'], ['off', 'Nur Einzelbilder']]);
   const height = sel(p.height, [[0, 'Wie der Monitor dort'], [2160, '2160p (4K)'], [1440, '1440p'], [1080, '1080p'], [900, '900p'], [720, '720p']]);
   const fps = sel(p.fps, [[0, 'Wie der Monitor dort'], [30, '30'], [60, '60'], [90, '90'], [120, '120'], [144, '144'], [165, '165'], [240, '240']]);
-  const kbit = el('input', { type: 'number', min: 0, max: 500, step: 1, value: p.kbit ? p.kbit / 1000 : '', placeholder: 'automatisch' });
-  const game = el('div', { class: 'two half' }, field('Auflösung', height), field('Bilder pro Sekunde', fps), field('Datenrate in Mbit/s', kbit, 'Leer: wird berechnet und bei Stau gesenkt'));
+  const kbit = el('input', { type: 'number', min: 0, max: 2000, step: 1, value: p.kbit ? p.kbit / 1000 : '', placeholder: 'automatisch' });
+  const game = el('div', { class: 'two half' }, field('Auflösung', height), field('Bilder pro Sekunde', fps), field('Datenrate in Mbit/s', kbit, 'Leer: wird berechnet und bei Stau gesenkt. Höchstens 2000; was die Grafikkarte nicht schafft, wird verringert'));
   const fit = el('input', { type: 'checkbox', checked: !!p.fit });
   const sync = () => { const g = mode.value === 'game'; game.hidden = !g; video.querySelector('[value=off]').hidden = g; if (g && video.value === 'off') video.value = 'auto'; };
   const node = el('div', { class: 'pform' }, field('Art', mode), el('div', { class: 'two half' }, field('Bildqualität', quality), field('Video-Codec', video)), game, el('label', { class: 'c' }, fit, el('span', {}, 'Auflösung dort an meinen Bildschirm anpassen', el('small', { class: 'dim' }, ' Füllt z. B. einen Ultrawide ganz aus; der Monitor dort zeigt so lange Balken. Nur Windows-PCs.')))); node.addEventListener('change', () => { sync(); change(); }); sync();
-  return { node, get: () => ({ mode: mode.value, quality: +quality.value, video: video.value, height: +height.value, fps: +fps.value, kbit: Math.round(Math.min(500, Math.max(0, +kbit.value || 0)) * 1000), fit: fit.checked }) };
+  return { node, get: () => ({ mode: mode.value, quality: +quality.value, video: video.value, height: +height.value, fps: +fps.value, kbit: Math.round(Math.min(2000, Math.max(0, +kbit.value || 0)) * 1000), fit: fit.checked }) };
 }
 // Nur das merken, was vom Profil abweicht
 export const diff = (p, v) => { const o = {}; for (const k of ['mode', 'quality', 'video', 'height', 'fps', 'kbit']) if (v[k] !== p[k]) o[k] = v[k]; if (!!v.fit !== !!p.fit) o.fit = !!v.fit; return Object.keys(o).length ? o : null; };
