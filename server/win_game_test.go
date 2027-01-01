@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -94,6 +95,16 @@ func TestWindowsPads(t *testing.T) {
 		ok = r == 0 && st.buttons == 0x1001
 	}
 	t.Logf("XInput %+v", st)
+	if !ok {
+		hub := p.(*pads)
+		t.Logf("Treiber: %v, Nummer %d", hub.last, hub.on[0])
+		for i := uintptr(0); i < 4; i++ {
+			r, _, _ := get.Call(i, uintptr(unsafe.Pointer(&st)))
+			t.Logf("XInput %d: %d %+v", i, r, st)
+		}
+		out, _ := exec.Command("powershell", "-NoProfile", "-Command", "Get-PnpDevice | ? { $_.FriendlyName -match 'xbox|vigem|nefarius|360' -or $_.InstanceId -match 'VID_045E' } | fl Status,FriendlyName,InstanceId,Problem; Get-ChildItem C:/Windows/INF/xusb*.inf,C:/Windows/System32/DriverStore/FileRepository -Filter xusb* | % FullName; (Get-CimInstance Win32_OperatingSystem).Caption").CombinedOutput()
+		t.Logf("%s", out)
+	}
 	if !ok || st.rt != 255 || st.lx != 0x4000 || st.ly != -32767 || st.ry != 32767 {
 		t.Fatal("Controller kommt nicht an")
 	}

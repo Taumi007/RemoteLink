@@ -56,6 +56,7 @@ type pads struct {
 	live   [4]atomic.Uint32
 	rumble func(int, byte, byte)
 	next   time.Time
+	last   error // für den Test
 	wg     sync.WaitGroup
 }
 
@@ -176,6 +177,7 @@ func (p *pads) set(n int, s []byte) error {
 		b[8+i], b[9+i] = s[i+1], s[i]
 	}
 	err := p.ioctl(padIO(0x201, 2), b)
+	p.last = err
 	if err == windows.ERROR_BUSY { // Windows richtet den neuen Controller noch ein
 		return nil
 	}
