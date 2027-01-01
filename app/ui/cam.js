@@ -10,10 +10,11 @@ export class Cam {
   }
   stop() { if (!this.stream) return; this.stream.getTracks().forEach((t) => t.stop()); this.stream = null; this.mine = null; this.send(new Uint8Array([2, 0, 0])); this.show(); }
   push(d) {
-    if (this.dead || d.length < 3) return; if (d[0] === 2) { this.away(); return; } const n = d[1] << 8 | d[2]; if (d[0] !== 1 && n !== this.want) { this.want = -1; return; } this.want = (n + 1) & 65535; this.stats.in++;
-    if (!this.dec || this.dec.state === 'closed') { if (d[0] !== 1) return; this.dec = new VideoDecoder({ error: () => { this.want = -1; }, output: (f) => { if (!this.dead) { if (this.cv.width !== f.displayWidth) { this.cv.width = f.displayWidth; this.cv.height = f.displayHeight; } this.cx.drawImage(f, 0, 0); if (!this.seen) { this.seen = true; this.show(); } } f.close(); } }); this.dec.configure({ codec: 'vp8', optimizeForLatency: true }); }
+    if (this.dead || d.length < 3) return; if (d[0] === 2) { this.away(); return; } const n = d[1] << 8 | d[2]; if (d[0] !== 1 && n !== this.want) { this.want = -1; return; } this.want = (n + 1) & 65535; this.live = true; this.stats.in++;
+    if (!this.dec || this.dec.state === 'closed') { if (d[0] !== 1) return; this.dec = new VideoDecoder({ error: () => { this.want = -1; }, output: (f) => { if (!this.dead && this.live) { if (this.cv.width !== f.displayWidth) { this.cv.width = f.displayWidth; this.cv.height = f.displayHeight; } this.cx.drawImage(f, 0, 0); if (!this.seen) { this.seen = true; this.show(); } } f.close(); } }); this.dec.configure({ codec: 'vp8', optimizeForLatency: true }); }
     this.dec.decode(new EncodedVideoChunk({ type: d[0] === 1 ? 'key' : 'delta', timestamp: this.stats.in * 33333, data: d.slice(3) }));
   }
-  away() { this.want = -1; if (this.seen) { this.seen = false; this.show(); } }
+  away() { this.want = -1; this.live = false; // verspätete Bilder zählen nicht mehr
+    if (this.seen) { this.seen = false; this.show(); } }
   end() { if (this.dead) return; this.stop(); this.dead = true; if (this.dec && this.dec.state !== 'closed') this.dec.close(); this.seen = false; this.show(); }
 }
