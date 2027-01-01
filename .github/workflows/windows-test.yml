@@ -68,7 +68,10 @@ jobs:
       - run: |
           if [ "$RUNNER_OS" = Windows ]; then
             A=$(node -p process.arch); (cd ../server && go build -o ../app/server/$A/remotelink-server.exe .)
-            powershell -NoProfile -ExecutionPolicy Bypass -File test/win-ton.ps1 & sleep 6
+            powershell -NoProfile -ExecutionPolicy Bypass -File test/win-ton.ps1 & sleep 20
+          else
+            node build/macbild.js; export REMOTELINK_BILD="$PWD/mac/bin/remotelink-bild"
+            node -e "const n=48000*60,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUInt32LE(36+n*2,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(48000,24);b.writeUInt32LE(96000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);for(let i=0;i<n;i++)b.writeInt16LE(Math.sin(i*0.0576)*16000,44+i*2);require('fs').writeFileSync('/tmp/ton.wav',b)"; afplay /tmp/ton.wav & sleep 2
           fi
           npx electron test/aufnahme-echt.js ../aufnahme
   windows11: # echtes Windows 11 (ARM): nur dort gibt es den Xbox-Treiber für Controller

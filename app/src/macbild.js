@@ -14,4 +14,4 @@ function serve(log) {
   try { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.rmSync(f, { force: true }); const old = process.umask(0o177); try { srv.listen(f); } finally { process.umask(old); } } catch (e) { log(e); return; }
   app.on('will-quit', () => { for (const p of running) p.kill(); srv.close(); });
 }
-module.exports = { serve, active: () => running.size > 0 };
+module.exports = { exe, serve, active: () => running.size > 0 };

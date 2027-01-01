@@ -123,8 +123,8 @@ Ab 1.16 auf beiden Seiten: „Gemeinsam“ → **Gemeinsam aufnehmen**, am geste
 - **Jedes Gerät nimmt sich selbst auf**, in voller Qualität und unabhängig von der Leitung. Beide beginnen gleichzeitig. Bei Spielen mit geteiltem Bild reicht ein Bildschirm, das Mikrofon der anderen Seite kommt trotzdem mit.
 - **Dateien**: je Gerät eine MOV-Datei mit Bild, Spielton und Mikrofon auf getrennten Spuren, die Webcam als eigene Datei. Die Dateien beginnen alle beim gleichen Zeitpunkt, im Schnittprogramm also einfach an den Anfang legen. Sie liegen im Ordner „Videos“ → „RemoteLink“.
 - **Danach** bringt RemoteLink auf Wunsch alles auf eines der Geräte. Lass die Sitzung so lange offen. Die eigene Aufnahme bleibt immer auch auf dem Gerät, auf dem sie entstand.
-- **Stimmen aus RemoteLink** sind nicht im Spielton (Windows). Andere Sprachprogramme wie Discord schon.
-- **Hinweis am Monitor**: Uhr und Beenden-Knopf stehen oben rechts und sind in der Aufnahme nicht zu sehen (Windows ab 10 Version 2004, macOS bis 14). Auf neueren Macs erscheint deshalb kein Hinweis, beenden geht dort über die Sitzung oder das Symbol in der Menüleiste.
+- **Töne aus RemoteLink** sind nicht im Spielton, also weder eure Stimmen noch der mitgehörte Ton des anderen PCs. Spielst du über das Sitzungsfenster mit, nimm deshalb den anderen PC auf. Andere Sprachprogramme wie Discord sind mit drauf.
+- **Hinweis am Monitor**: Uhr und Beenden-Knopf stehen oben rechts und sind in der Aufnahme nicht zu sehen (Windows ab 10 Version 2004 und Mac). Auf älterem Windows erscheint kein Hinweis, beenden geht dort über die Sitzung oder das Symbol im Infobereich.
 - **Platz**: rund 22 GB je Stunde bei 1080p und 60 Bildern. Unter 3 GB freiem Platz endet die Aufnahme von selbst.
 - Bricht die Verbindung ab, nehmen beide weiter auf, höchstens zehn Minuten lang. Stürzt ein PC ab, stellt RemoteLink die Datei beim nächsten Start fertig.
 

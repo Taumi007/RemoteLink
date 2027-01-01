@@ -1,5 +1,5 @@
 // Echte Aufnahme auf Windows und Mac:  npx electron test/aufnahme-echt.js <Ordner>
-// Unter Windows spielt nebenher ein fremdes Programm (Pegel 0,5, siehe win-ton.ps1): Das muss im Spielton zu
+// Unter Windows spielt nebenher ein fremdes Programm (Pegel 0,5, siehe win-ton.ps1; am Mac afplay): Das muss im Spielton zu
 // hören sein, der doppelt so laute Ton von RemoteLink selbst nicht.
 const { app, BrowserWindow, protocol, screen, systemPreferences: sp, desktopCapturer } = require('electron'); const fs = require('fs'); const path = require('path'); const out = path.resolve(process.argv.at(-1)); process.env.REMOTELINK_RECDIR = out; fs.mkdirSync(out, { recursive: true }); const win = process.platform === 'win32';
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]); app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); const record = require('../src/record'); const wait = (ms) => new Promise((r) => setTimeout(r, ms)); app.on('window-all-closed', () => {});
@@ -9,5 +9,5 @@ app.whenReady().then(async () => {
   record.start({ bg: () => '#16181c', webPreferences: { preload: path.join(__dirname, '../src/preload.js'), contextIsolation: true, sandbox: true }, changed: () => {} });
   const w = new BrowserWindow({ show: false }); await w.loadURL('about:blank'); await w.webContents.executeJavaScript('{ const c = new AudioContext(); const o = c.createOscillator(); o.connect(c.destination); o.start(); c.resume().then(() => c.state) }', true).then((s) => console.log('eigener Ton', s));
   const r = await record.prepare({ screen: true, sound: true, mic: true, cam: false, fps: 60, height: 0, display: '' }); record.begin(Date.now() + 1000); await wait(8000); const x = await record.stop(); console.log(JSON.stringify({ ...r, files: x.files.map((f) => `${f.name} ${f.size}`), notes: x.notes, peak: x.peak }));
-  if (!x.files.length || x.files[0].size < 20000) throw new Error('keine Aufnahme'); if (win) { const p = x.peak['PC-Ton']; if (!(p > 0.3)) throw new Error('fremder Ton fehlt'); if (p > 0.7) throw new Error('eigener Ton ist mit drauf'); } console.log('ok echte Aufnahme'); app.exit(0);
+  if (!x.files.length || x.files[0].size < 20000) throw new Error('keine Aufnahme'); if (win || x.peak['PC-Ton'] > 0) { const p = x.peak['PC-Ton']; if (!(p > 0.3)) throw new Error('fremder Ton fehlt'); if (p > 0.7) throw new Error('eigener Ton ist mit drauf'); } console.log('ok echte Aufnahme'); app.exit(0);
 }).catch((e) => { console.error('FEHLER', e); app.exit(1); }); setTimeout(() => { console.error('FEHLER Zeit'); app.exit(1); }, 100000);

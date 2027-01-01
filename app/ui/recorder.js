@@ -42,7 +42,8 @@ async function audio(stream, name, ch) {
 const step = (s) => { console.log('Schritt:', s); say({ step: s }); }; const soon = (p, ms, what) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`${what} antwortet nicht`)), ms))]);
 let stopAt = 0; async function main(o) {
   const none = { echoCancellation: false, noiseSuppression: false, autoGainControl: false }; const q = { fps: o.fps, maxH: o.height || 9999 };
-  if (o.screen || o.sound) {
+  if (o.fed && !o.screen) await audio(null, 'PC-Ton', 2);
+  else if (o.screen || o.sound) {
     const get = (a) => navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { max: o.fps } }, audio: a ? none : false }); let m;
     for (const a of o.sound && !o.tone && !o.fed ? [true, false] : [false]) { step(a ? 'Bildschirm und Ton' : 'Bildschirm'); try { m = await soon(get(a), a ? 8000 : 12000, a ? 'Der Ton' : 'Der Bildschirm'); break; } catch (e) { console.log('Aufnahme, Ton', a, e.name, e.message); if (!a) throw new Error('Der Bildschirm lässt sich nicht aufnehmen.'); } } const vt = m.getVideoTracks()[0]; vt.contentHint = 'motion'; vt.onended = () => say({ lost: true }); if (o.screen) step('Encoder'); if (o.screen) await video(vt, 'Bildschirm', q);
     let s = m.getAudioTracks().length ? new MediaStream(m.getAudioTracks()) : null; if (o.tone) { const c = new AudioContext(); const os = c.createOscillator(); const d = c.createMediaStreamDestination(); os.connect(d); os.start(); s = d.stream; }
@@ -51,7 +52,7 @@ let stopAt = 0; async function main(o) {
   // Das Mikrofon möglichst unbearbeitet; nur das Echo der Lautsprecher wird entfernt
   if (o.mic) try { step('Mikrofon'); await audio(await soon(navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false, channelCount: 1 } }), 6000, 'Das Mikrofon'), 'Mikrofon', 1); } catch (e) { console.log('Mikrofon:', e.message); say({ note: 'Kein Mikrofon verfügbar, es wird ohne aufgenommen.' }); }
   if (o.cam) try { step('Webcam'); const c = await soon(navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }), 6000, 'Die Webcam'); await video(c.getVideoTracks()[0], 'Webcam', { fps: 30, maxH: 1080 }); } catch (e) { console.log('Webcam:', e.message); say({ note: 'Keine Webcam verfügbar, es wird ohne aufgenommen.' }); }
-  if (!starts.length) throw new Error('Auf diesem Gerät gibt es nichts aufzunehmen.'); say({ ready: true });
+  if (!starts.length && !o.native) throw new Error('Auf diesem Gerät gibt es nichts aufzunehmen.'); say({ ready: true });
 }
 on(async (cmd) => {
   if (cmd.pcm) { fed?.(cmd.pcm); return; }

@@ -1,6 +1,7 @@
 // Bildschirm eines Mac als Video: ScreenCaptureKit nimmt ohne Mauszeiger auf, der Encoder des Mac macht
 // daraus H.265 oder H.264. Gestartet von der App RemoteLink; sie reicht die Pakete über SSH weiter.
 //   Eingabe (Zeilen):  {"x":0,"y":0,"w":1,"h":1,"codecs":3,"kbit":20000}   danach: ack | key | ende
+//   Aufnahme auf die Platte: {…,"rec":true,"fps":60,"height":0,"sound":true,"pid":123}, danach: start <Zeitpunkt in ms> | stopp
 //   Ausgabe: Länge(4) Codec(1) Merker(1) Breite(2) Höhe(2) Daten mit Startcodes; Codec 0 = Fehlertext
 import CoreAudio
 import CoreGraphics
@@ -29,7 +30,8 @@ func fail(_ s: String) -> Never {
   exit(1)
 }
 
-struct Wish: Decodable { var x, y, w, h: Double; var codecs: UInt8; var kbit: Int?; var test: Bool?; var audio: Bool? }
+struct Wish: Decodable { var x, y, w, h: Double; var codecs: UInt8; var kbit: Int?; var test: Bool?; var audio: Bool?
+  var rec: Bool?, fps: Int?, height: Int?, sound: Bool?, pid: Int32? }
 
 // Welcher Bildschirm gemeint ist, sagt sein Anteil an der Gesamtfläche
 func display(_ wish: Wish) -> CGDirectDisplayID? {
@@ -302,6 +304,134 @@ final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 }
 
+// Aufnahme für die Platte: feste Bildrate nach der Uhr, Bild und Ton aus einem Guss. RemoteLink selbst ist nicht
+// im Ton, und sein Hinweis „Aufnahme“ nicht im Bild; die übrigen Fenster der App bleiben sichtbar.
+//   Codec 5: fertig zum Start (Bildrate im Merker, Breite, Höhe)   6/7: Kopfdaten für H.264/H.265
+//   Codec 1/2: Nummer des Bildes (4) und Bild mit Längenangaben     3: Ton wie oben
+final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
+  let wish: Wish, fps: Int, sound = Sound()
+  var stream: SCStream?, s: VTCompressionSession?, codec = H264, size = (0, 0)
+  var last: CVPixelBuffer?, begin = 0.0, next = 0, second = -1, inside = 0, told = false, clock: DispatchSourceTimer?, shown: Set<CGWindowID> = []
+  init(_ w: Wish) { wish = w; fps = w.fps == 60 ? 60 : 30 }
+
+  func filter(_ c: SCShareableContent, _ d: SCDisplay) -> SCContentFilter {
+    let apps = c.applications.filter { $0.processID == wish.pid }
+    let keep = c.windows.filter { $0.owningApplication?.processID == wish.pid && $0.title != "RemoteLink: Aufnahme" }
+    shown = Set(keep.map { $0.windowID })
+    return SCContentFilter(display: d, excludingApplications: apps, exceptingWindows: keep)
+  }
+  func content() async throws -> SCShareableContent { try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) }
+
+  func encoder(_ w: Int, _ h: Int) {
+    codec = w > 4096 || h > 4096 ? HEVC : H264
+    let type = codec == HEVC ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
+    let spec = [kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true] as CFDictionary
+    guard VTCompressionSessionCreate(allocator: nil, width: Int32(w), height: Int32(h), codecType: type, encoderSpecification: spec,
+      imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &s) == noErr, let s else { fail("Dieser Mac kann kein Video kodieren.") }
+    let set = { (k: CFString, v: Any) in _ = VTSessionSetProperty(s, key: k, value: v as CFTypeRef) }
+    set(kVTCompressionPropertyKey_RealTime, true)
+    set(kVTCompressionPropertyKey_AllowFrameReordering, false)
+    set(kVTCompressionPropertyKey_ExpectedFrameRate, fps)
+    set(kVTCompressionPropertyKey_AverageBitRate, min(130_000_000, max(6_000_000, w * h * fps * 4 / 10)))
+    set(kVTCompressionPropertyKey_ProfileLevel, codec == HEVC ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_High_AutoLevel)
+    set(kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2)
+    set(kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2)
+    set(kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+    guard VTCompressionSessionPrepareToEncodeFrames(s) == noErr else { fail("Dieser Mac kann kein Video kodieren.") }
+  }
+
+  func start() async {
+    guard let id = display(wish) else { fail("Der Bildschirm ist nicht verfügbar.") }
+    if !CGPreflightScreenCaptureAccess() {
+      CGRequestScreenCaptureAccess()
+      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten.")
+    }
+    do {
+      let c = try await content()
+      guard let d = c.displays.first(where: { $0.displayID == id }) else { fail("Der Bildschirm ist nicht verfügbar.") }
+      let mode = CGDisplayCopyDisplayMode(id)
+      let w = mode?.pixelWidth ?? d.width, h = mode?.pixelHeight ?? d.height
+      let k = (wish.height ?? 0) > 0 ? min(1, Double(wish.height!) / Double(h)) : 1
+      size = (Int(Double(w) * k) & ~1, Int(Double(h) * k) & ~1)
+      work.sync { encoder(size.0, size.1) }
+      let f = SCStreamConfiguration()
+      f.width = size.0; f.height = size.1; f.showsCursor = true; f.queueDepth = 6
+      f.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+      f.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+      f.colorSpaceName = CGColorSpace.sRGB
+      f.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
+      if wish.sound == true { f.capturesAudio = true; f.sampleRate = 48000; f.channelCount = 2 }
+      let s = SCStream(filter: filter(c, d), configuration: f, delegate: self)
+      try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: work)
+      if wish.sound == true { try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: work) }
+      try await s.startCapture()
+      stream = s
+      // Fenster von RemoteLink, die erst später aufgehen, sollen auch zu sehen sein
+      while true {
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard let c = try? await content(), let d = c.displays.first(where: { $0.displayID == id }) else { continue }
+        let old = shown, n = filter(c, d)
+        if shown != old { try? await s.updateContentFilter(n) }
+      }
+    } catch { fail("Bildschirmaufnahme: \(error.localizedDescription)") }
+  }
+  func stream(_ s: SCStream, didStopWithError e: Error) { fail("Bildschirmaufnahme beendet: \(e.localizedDescription)") }
+  func stream(_ s: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
+    if type == .audio { sound.stream(s, didOutputSampleBuffer: sb, of: type); return }
+    guard type == .screen, let px = sb.imageBuffer,
+      let a = (CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+      let st = a[.status] as? Int, st == SCFrameStatus.complete.rawValue else { return }
+    if last == nil { packet(5, UInt8(fps), size.0, size.1, Data()) }
+    last = px
+  }
+
+  func run(_ at: Double) {
+    guard clock == nil else { return }
+    begin = at / 1000
+    clock = DispatchSource.makeTimerSource(flags: .strict, queue: work)
+    clock?.schedule(deadline: .now(), repeating: 0.002, leeway: .milliseconds(1))
+    clock?.setEventHandler { [weak self] in self?.tick() }
+    clock?.resume()
+  }
+  func tick() {
+    let t = Date().timeIntervalSince1970 - begin
+    guard t >= 0, let px = last, let s, inside < 8 else { return }
+    let i = told || next > 0 ? Int(t * Double(fps)) : 0
+    guard i >= next else { return }
+    next = i + 1; inside += 1
+    let key = i / fps != second; second = i / fps
+    let r = VTCompressionSessionEncodeFrame(s, imageBuffer: px, presentationTimeStamp: CMTime(value: Int64(i), timescale: CMTimeScale(fps)), duration: .invalid,
+      frameProperties: key ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil, infoFlagsOut: nil) { [weak self] st, _, sb in
+      work.async { self?.inside -= 1; if st == noErr, let sb { self?.write(sb, i) } }
+    }
+    if r != noErr { inside -= 1 }
+  }
+  func write(_ sb: CMSampleBuffer, _ i: Int) {
+    guard let bb = CMSampleBufferGetDataBuffer(sb), let fmt = CMSampleBufferGetFormatDescription(sb) else { return }
+    if !told {
+      let a = CMFormatDescriptionGetExtension(fmt, extensionKey: kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms) as? [String: Any]
+      guard let d = a?[codec == HEVC ? "hvcC" : "avcC"] as? Data else { fail("Der Encoder liefert keine Kopfdaten.") }
+      packet(codec == HEVC ? 7 : 6, UInt8(fps), size.0, size.1, d)
+      told = true
+    }
+    let at = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: false) as? [[CFString: Any]]
+    let key = !((at?.first?[kCMSampleAttachmentKey_NotSync] as? Bool) ?? false)
+    let len = CMBlockBufferGetDataLength(bb)
+    var raw = [UInt8](repeating: 0, count: len)
+    guard CMBlockBufferCopyDataBytes(bb, atOffset: 0, dataLength: len, destination: &raw) == noErr else { return }
+    var d = Data([UInt8(i >> 24 & 255), UInt8(i >> 16 & 255), UInt8(i >> 8 & 255), UInt8(i & 255)])
+    d.append(contentsOf: raw)
+    packet(codec, key ? 1 : 0, size.0, size.1, d)
+  }
+  func finish() {
+    work.sync { clock?.cancel() }
+    if let s { VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid) }
+    work.sync {}
+    sendQueue.sync {}
+    exit(0)
+  }
+}
+
 setvbuf(stdout, nil, _IONBF, 0)
 signal(SIGPIPE, SIG_IGN)
 guard let line = readLine(), let wish = try? JSONDecoder().decode(Wish.self, from: Data(line.utf8)) else { exit(2) }
@@ -309,6 +439,15 @@ if wish.audio == true {
   let sound = Sound()
   if wish.test == true { sound.tone() } else { Task { await sound.start() } }
   Thread.detachNewThread { while let l = readLine(), l != "ende" {}; exit(0) }
+  dispatchMain()
+}
+if wish.rec == true {
+  let r = Recorder(wish)
+  Task { await r.start() }
+  Thread.detachNewThread {
+    while let l = readLine(), l != "stopp" { if l.hasPrefix("start "), let t = Double(l.dropFirst(6)) { work.async { r.run(t) } } }
+    r.finish()
+  }
   dispatchMain()
 }
 let source = Source(wish)
