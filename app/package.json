@@ -1,6 +1,6 @@
 {
   "name": "remotelink",
-  "version": "1.14.0",
+  "version": "1.15.0",
   "beta": true,
   "description": "Fernsteuerung für Windows-PCs und Macs im lokalen Netz",
   "main": "src/main.js",
@@ -121,7 +121,8 @@
         "NSLocalNetworkUsageDescription": "Zum Finden und Fernsteuern deiner Geräte im lokalen Netz.",
         "NSBonjourServices": [
           "_rfb._tcp"
-        ]
+        ],
+        "NSMicrophoneUsageDescription": "Zum Sprechen während einer Sitzung, nur wenn du einen Anruf startest oder annimmst."
       }
     },
     "protocols": [

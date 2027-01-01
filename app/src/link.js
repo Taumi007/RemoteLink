@@ -92,11 +92,12 @@ async function open({ host, port, password, token, fp: known }, type, extra = {}
     const nonce = Buffer.from(hello.nonce, 'base64');
     const cnonce = crypto.randomBytes(32);
     const key = token ? token.key : await deriveKey(password || '', Buffer.from(hello.salt, 'base64'));
-    f.writeJSON({ type, cnonce: cnonce.toString('base64'), proof: proof(key, 'client', type, nonce, cnonce, fp).toString('base64'), ...(token ? { sid: token.sid } : {}), name: require('os').hostname(), ...extra });
+    f.writeJSON({ type, cnonce: cnonce.toString('base64'), proof: proof(key, 'client', type, nonce, cnonce, fp).toString('base64'), ...(token ? { sid: token.sid } : {}), name: require('os').hostname(), cv: 2, ...extra });
     const r = await f.json(1 << 20);
     if (!r.ok) {
       if (r.error === 'auth') throw new RemoteError('auth', 'Das Passwort ist falsch.');
       if (r.error === 'session') throw new RemoteError('session', 'Die Erlaubnis für diese Sitzung ist abgelaufen.');
+      if (r.error === 'ended') throw Object.assign(new RemoteError('ended', Number(r.wait) > 60 ? `Der andere PC lässt dieses Gerät für etwa ${Math.ceil(r.wait / 60)} Minuten nicht mehr herein.` : 'Die Sitzung wurde am anderen PC beendet.'), { wait: Number(r.wait) });
       if (r.error === 'blocked') throw new RemoteError('blocked', `Zu viele falsche Versuche. Bitte ${Number(r.wait)} Sekunden warten.`);
       throw new RemoteError('remote', String(r.error));
     }
@@ -120,7 +121,7 @@ async function askSession({ host, port }, name, onCode, onSock) {
   try {
     await new Promise((res, rej) => { sock.once('secureConnect', res); sock.once('error', rej); sock.once('close', () => rej(new RemoteError('closed', 'Die Verbindung wurde getrennt.'))); });
     const hello = await f.json(64 << 10); if (hello.app !== 'remotelink') throw new RemoteError('protocol', 'Dort läuft kein RemoteLink-Server.'); if (!hello.ask) throw new RemoteError('noask', ASK.noask);
-    const fp = crypto.createHash('sha256').update(sock.getPeerX509Certificate().raw).digest(); f.writeJSON({ type: 'ask', name });
+    const fp = crypto.createHash('sha256').update(sock.getPeerX509Certificate().raw).digest(); f.writeJSON({ type: 'ask', name, cv: 2 });
     const commit = Buffer.from(check(await f.json(64 << 10)).commit, 'base64'); const cnonce = crypto.randomBytes(32); f.writeJSON({ cnonce: cnonce.toString('base64') }); const snonce = Buffer.from((await f.json(64 << 10)).snonce, 'base64');
     if (!crypto.createHash('sha256').update(snonce).digest().equals(commit)) throw new RemoteError('mitm', 'Die Gegenstelle konnte sich nicht ausweisen. Verbindung abgebrochen.');
     const n = String(crypto.createHash('sha256').update('remotelink-code|').update(fp).update(cnonce).update(snonce).digest().readBigUInt64BE(0) % 1000000n).padStart(6, '0'); onCode(`${n.slice(0, 3)} ${n.slice(3)}`);
@@ -164,7 +165,7 @@ class Control extends EventEmitter {
     try {
       for (;;) {
         const m = await this.f.json();
-        if (m.ev === 'monitors') { this.monitors = m.monitors; this.emit('monitors', m.monitors); } else if (m.ev === 'clipboard') this.emit('clipboard', m.text); else if (m.ev === 'privacy') this.emit('privacy', !!m.on); else if (['password', 'pad-driver', 'display', 'vmon', 'vmon-driver'].includes(m.ev)) this.emit(m.ev, m); else if (m.ev === 'error') this.emit('notice', m.text);
+        if (m.ev === 'monitors') { this.monitors = m.monitors; this.emit('monitors', m.monitors); } else if (m.ev === 'clipboard') this.emit('clipboard', m.text); else if (m.ev === 'privacy') this.emit('privacy', !!m.on); else if (['password', 'pad-driver', 'display', 'vmon', 'vmon-driver', 'rights', 'ended', 'chat', 'call', 'restart'].includes(m.ev)) this.emit(m.ev, m); else if (m.ev === 'error') this.emit('notice', m.text);
       }
     } catch { this.sock.destroy(); this.emit('close'); }
   }

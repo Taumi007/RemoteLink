@@ -352,9 +352,6 @@ func (p *people) end(v *visitor, d time.Duration) {
 	v.tell(map[string]any{"ev": "ended", "wait": int(d.Seconds()), "hard": hard})
 	delete(p.m, v.key())
 	log.Printf("Sitzung am PC beendet: %s", v.host)
-	if v.sid != "" && p.drop != nil {
-		go p.drop(v.sid)
-	}
 	cs := make([]net.Conn, 0, len(v.conns))
 	for c := range v.conns {
 		cs = append(cs, c)
@@ -363,6 +360,9 @@ func (p *people) end(v *visitor, d time.Duration) {
 	time.AfterFunc(250*time.Millisecond, func() { // die Nachricht soll noch ankommen
 		for _, c := range cs {
 			c.Close()
+		}
+		if v.sid != "" && p.drop != nil {
+			p.drop(v.sid)
 		}
 	})
 	v.rights.setControl(false) // wirkt sofort

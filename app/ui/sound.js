@@ -9,8 +9,10 @@ export class Sound {
   }
   async setup({ rate, ch }) {
     if (this.dead) return; if (this.ctx) await this.ctx.close(); this.node = null; const c = new AudioContext({ sampleRate: rate, latencyHint: 'interactive' }); this.ctx = c; this.s.rate = rate;
-    await c.audioWorklet.addModule('sound-worklet.js'); if (this.dead) return; const n = new AudioWorkletNode(c, 'fernton', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { ch } }); n.port.onmessage = (e) => Object.assign(this.s, e.data); n.connect(c.destination); await c.resume(); this.node = n;
+    await c.audioWorklet.addModule('sound-worklet.js'); if (this.dead) return; const n = new AudioWorkletNode(c, 'fernton', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { ch } }); n.port.onmessage = (e) => Object.assign(this.s, e.data); this.gain = c.createGain(); n.connect(this.gain); this.gain.connect(c.destination); await c.resume(); this.node = n;
   }
+  // Wer gerade spricht, hört die eigene Stimme sonst aus den Lautsprechern dort zurück
+  duck(on) { if (this.gain && this.ducked !== on) { this.ducked = on; this.gain.gain.setTargetAtTime(on ? 0.06 : 1, this.ctx.currentTime, 0.03); } }
   over(why) { this.stop(); this.o.end(why); }
   stop() { if (this.dead) return; this.dead = true; if (this.ctx) this.ctx.close().catch(() => {}); this.o.close(this.id); }
 }

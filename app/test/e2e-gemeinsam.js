@@ -1,0 +1,52 @@
+// Beenden, Rechte, Chat, Gespräch, Zeigen und Neustart mit zwei Apps: eine steuert, eine sitzt am gesteuerten PC.
+//   node test/e2e-gemeinsam.js <port> <cfg> <Testserver> <Ordner>
+const [,, port, cfg, server, out] = process.argv; process.env.SRVPORT = port;
+const { launch, until } = require('./e2e-lib'); const { spawn } = require('child_process'); const fs = require('fs'); const path = require('path'); const assert = require('assert');
+(async () => {
+  const cf = path.join(out, 'gm.json'); fs.writeFileSync(cf, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg)), port: +port, allowSession: true })); let log = ''; let srv;
+  const serve = async () => { const at = log.length; srv = spawn(server, [cf], { env: { ...process.env, ASK: 'ja' } }); srv.stderr.on('data', (d) => { log += d; }); await until(() => /bereit/.test(log.slice(at)), 'Server'); }; await serve(); process.on('exit', () => srv.kill());
+  const args = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'];
+  const A = await launch([{ id: 'w', type: 'windows', name: 'Büro', host: '127.0.0.1', port: +port, sound: 'both' }], { args }); const B = await launch([], { args, env: { REMOTELINK_TEST_PANEL: '1' } });
+  await A.app.evaluate(({ dialog }) => { globalThis.boxes = []; dialog.showMessageBox = async (...a) => { globalThis.boxes.push(a.at(-1).message); return { response: 0 }; }; });
+  const peopleB = () => B.home.evaluate(() => window.api.call('panel-init')); const overText = (w) => w.evaluate(() => (document.querySelector('#over').hidden ? '' : document.querySelector('#obox').textContent));
+  let w = await A.open('w', 'geheim'); await w.waitForSelector('#us:not([hidden])'); await until(async () => (await peopleB()).list.length === 1, 'Besuch'); assert.equal(B.app.windows().length, 1); await B.home.click('[data-tab=share]');
+  console.log('ok mit Passwort erscheint von selbst kein Fenster');
+
+  // Chat öffnet es
+  const pw = B.app.waitForEvent('window'); await w.click('#us'); await w.click('.menu button:has-text("Chat")'); await w.fill('#chatw input', 'Hallo, ich schaue kurz <b>rein</b>'); await w.keyboard.press('Enter'); const p = await pw; p.on('pageerror', (e) => console.log('[panel]', e.message));
+  await p.waitForSelector('.cmsg'); assert.match(await p.textContent('.cmsg'), /<b>rein<\/b>/); await p.fill('.cin input', 'Alles klar'); await p.keyboard.press('Enter'); await w.waitForSelector('#chatw .cmsg:not(.me)'); assert.equal(await p.locator('.cmsg.me').count(), 1); assert.equal(await w.locator('.cmsg.me').count(), 1); console.log('ok Chat in beide Richtungen');
+
+  // Gespräch: erst nach dem Annehmen, dann hören beide einander
+  await w.click('#us'); await w.click('.menu button:has-text("Sprechen")'); await p.waitForSelector('button:has-text("Annehmen")'); await w.waitForSelector('#callw:not([hidden])'); assert(!(await w.evaluate(() => !!window.talk))); await p.click('button:has-text("Annehmen")');
+  const st = (x) => x.evaluate(() => window.talk && window.talk.stats); await until(async () => { const a = await st(w); const b = await st(p); return a && b && a.in > 60 && b.in > 60 && a.peak > 0.01 && b.peak > 0.01; }, 'Ton in beide Richtungen', 15000).catch(async (e) => { console.log(await st(w), await st(p)); throw e; }); await p.screenshot({ path: path.join(out, 'panel.png') }); await w.screenshot({ path: path.join(out, 'sitzung.png') });
+  await p.click('button:has-text("Stumm")'); await w.waitForTimeout(400); const n = (await st(w)).in; await w.waitForTimeout(500); assert((await st(w)).in - n < 3, 'stumm'); await w.click('#callw button:has-text("Auflegen")'); await p.waitForSelector('button:has-text("Sprechen")'); await until(() => w.evaluate(() => window.talk.dead), 'aufgelegt');
+  // Anruf vom PC aus, abgelehnt
+  await p.click('button:has-text("Sprechen")'); await w.waitForSelector('#callw button:has-text("Ablehnen")'); await w.click('#callw button:has-text("Ablehnen")'); await p.waitForSelector('button:has-text("Sprechen")'); console.log('ok Gespräch mit Annehmen, Stumm, Auflegen und Ablehnen');
+
+  // Zeichnen: landet an derselben Stelle auf dem Bildschirm
+  const ow = B.app.waitForEvent('window'); await w.click('#us'); await w.click('.menu button:has-text("zeichnen")'); const r = await w.evaluate(() => { const b = document.querySelector('#screen canvas').getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; }); const at = (x, y) => [r.x + r.w * x, r.y + r.h * y];
+  const keysBefore = (log.match(/ptr /g) || []).length; await w.mouse.move(...at(0.25, 0.25)); await w.mouse.down(); await w.mouse.move(...at(0.75, 0.25), { steps: 15 }); await w.mouse.up(); const ov = await ow; ov.on('pageerror', (e) => console.log('[zeichnung]', e.message)); const line = () => ov.evaluate(() => { const l = [...window.marks.lines.values()]; return l.flatMap((x) => x.pts); });
+  await until(async () => (await line().catch(() => [])).length > 0 || (await w.mouse.down(), await w.mouse.move(...at(0.5, 0.25), { steps: 5 }), await w.mouse.move(...at(0.75, 0.25), { steps: 5 }), await w.mouse.up(), false), 'Strich', 9000); const pts = await line(); assert(pts.every(([, y]) => Math.abs(y - 2500) < 40) && Math.max(...pts.map((q) => q[0])) > 7300, JSON.stringify(pts.slice(0, 5)));
+  const pixel = await ov.evaluate(() => { const c = document.querySelector('#c'); const d = c.getContext('2d').getImageData(Math.round(c.width * 0.6), Math.round(c.height * 0.25), 1, 1).data; return [...d]; }); assert(pixel[0] > 180 && pixel[3] > 200, `Farbe ${pixel}`); await w.screenshot({ path: path.join(out, 'zeichnen.png') }); assert.equal((log.match(/ptr /g) || []).length, keysBefore, 'Maus ging an den PC');
+  await w.click('#tools button:has-text("Löschen")'); await until(async () => (await line().catch(() => [])).length === 0, 'gelöscht'); await w.keyboard.press('Escape'); await w.waitForSelector('#tools', { state: 'hidden' }); console.log('ok Zeichnen trifft dieselbe Stelle und bewegt die Maus nicht');
+
+  // Rechte
+  const ptr = () => (log.match(/ptr /g) || []).length; await w.click('#chatw button:has-text("Schließen")'); let before = ptr(); await w.mouse.move(...at(0.4, 0.4)); await until(() => ptr() > before, 'Maus'); await w.waitForTimeout(300);
+  await p.click('.rights label:has-text("Darf bedienen")'); await w.waitForSelector('#toast:has-text("Bedienen")'); await w.waitForTimeout(200); before = ptr(); await w.mouse.move(...at(0.5, 0.5)); await w.mouse.move(...at(0.6, 0.5)); await w.waitForTimeout(300); assert.equal(ptr(), before); await p.click('.rights label:has-text("Dateien")'); await w.waitForSelector('#fbtn', { state: 'hidden' });
+  await p.click('.rights label:has-text("Darf bedienen")'); await until(() => w.evaluate(() => /erlaubt/.test(document.querySelector('#toast').textContent)), 'erlaubt'); before = ptr(); await w.mouse.move(...at(0.4, 0.4)); await until(() => ptr() > before, 'Maus wieder'); console.log('ok Rechte wirken sofort in beide Richtungen');
+  // Wer gerade aus der Ferne klickt, darf sich nicht selbst mehr erlauben
+  await w.mouse.down(); await w.mouse.up(); await p.click('.rights label:has-text("Dateien")'); await p.waitForSelector('#toast:has-text("direkt am PC")'); assert.equal(await p.isChecked('.rights label:has-text("Dateien") input'), false); console.log('ok aus der Ferne lassen sich keine Rechte erweitern');
+
+  // Neustart: Server verschwindet und kommt wieder
+  await w.click('#more'); await w.click('.menu button:has-text("PC neu starten")'); await until(() => /Neustart \(abgesichert false\)/.test(log), 'Neustart'); srv.kill(); await until(async () => /startet neu/.test(await overText(w)), 'Hinweis'); await w.screenshot({ path: path.join(out, 'neustart.png') }); await w.waitForTimeout(1500); await serve(); await until(async () => !(await overText(w)), 'wieder verbunden', 15000); console.log('ok nach dem Neustart von selbst wieder verbunden');
+
+  // Beenden vom PC aus
+  await until(async () => (await peopleB()).list.length === 1, 'Besuch', 12000); await B.home.waitForSelector('#here:not([hidden])'); await B.home.screenshot({ path: path.join(out, 'dieserpc.png') }); await B.home.click('#here button:has-text("Trennen")'); await until(async () => /Sitzung beendet/.test(await overText(w)), 'beendet'); await w.waitForTimeout(3500); assert.match(await overText(w), /am anderen PC beendet/); assert.equal((await peopleB()).list.length, 0);
+  await w.waitForTimeout(2000); await w.click('#obox button.pri'); await until(async () => !(await overText(w)), 'auf Wunsch wieder verbunden'); await until(async () => (await peopleB()).list.length === 1, 'Besuch'); await B.home.click('#here button:has-text("10 min")'); await until(async () => /10 Minuten/.test(await overText(w)), 'gesperrt'); await w.screenshot({ path: path.join(out, 'beendet.png') }); await w.click('#obox button.pri'); await until(async () => /nicht mehr herein/.test(await overText(w)), 'bleibt draußen');
+  await B.home.click('#here button:has-text("aufheben")'); await w.waitForTimeout(300); await w.click('#obox button.pri'); await until(async () => !(await overText(w)), 'Sperre aufgehoben'); console.log('ok Trennen, 10 Minuten sperren, Sperre aufheben'); await w.close(); await until(async () => (await peopleB()).list.length === 0, 'weg');
+
+  // Ohne Passwort: Fenster erscheint von selbst, Beenden entzieht die Erlaubnis
+  const gp = B.app.waitForEvent('window'); const gw = A.app.waitForEvent('window'); await A.home.evaluate((q) => window.api.call('ask-found', { name: 'Büro', host: '127.0.0.1', port: q }), +port); w = await gw; const g = await gp; await g.waitForSelector('.vis'); assert.match(await g.textContent('.vis'), /ohne Passwort/); assert(!(await g.isVisible('#close'))); await g.click('#fold'); await g.waitForSelector('#endall:not([hidden])'); await g.screenshot({ path: path.join(out, 'klein.png') });
+  await g.click('#endall'); await until(async () => /Sitzung beendet/.test(await overText(w)), 'beendet'); await w.waitForTimeout(5200); const asks = (log.match(/möchte diesen PC/g) || []).length; await w.click('#obox button.pri'); await until(async () => /Erlaubnis abgelaufen/.test(await overText(w)), 'Erlaubnis weg'); assert.equal((log.match(/möchte diesen PC/g) || []).length, asks); console.log('ok Sitzung ohne Passwort: immer sichtbar, nach dem Beenden ist die Erlaubnis weg');
+  await A.app.close(); await B.app.close(); process.exit(0);
+})().catch((e) => { console.error('FEHLER', e.stack.slice(0, 900)); process.exit(1); });

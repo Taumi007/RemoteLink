@@ -60,6 +60,17 @@ class Session {
     const r = await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('Der andere PC hat nicht geantwortet. Beim nächsten Verbinden probiert RemoteLink beide Passwörter.')), 10000); const done = (m) => { clearTimeout(t); res(m); }; c.once('password', done); c.once('close', () => { clearTimeout(t); rej(new Error('Die Verbindung ist abgerissen. Beim nächsten Verbinden probiert RemoteLink beide Passwörter.')); }); c.send({ op: 'password', key: key.toString('base64') }); });
     if (!r.ok) { this.next = ''; store.setNext(this.conn.id, ''); throw new Error(r.text); } this.adopt(pw); this.weak = false;
   }
+  // Chat, Sprechen, Zeigen und Neustart gibt es mit Windows-PCs ab 1.15
+  together() { const i = this.ctl && !this.ctl.sock.destroyed && this.ctl.info; return i && i.talk ? { rights: i.rights, safe: !!i.safeMode } : null; }
+  tell(msg) { if (!this.together()) throw new Error('Die Verbindung ist gerade unterbrochen.'); this.ctl.send(msg); }
+  async restart(safe) { const r = await this.order({ op: 'restart', safe }, 60000); if (!r.ok) throw new Error(r.text); }
+  async openVoice(win, id) {
+    const c = { win }; this.chans.set(id, c); const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); }; const end = () => { if (this.chans.get(id) === c) { this.chans.delete(id); send('close'); } };
+    try {
+      const r = await A.open(this.target(), 'voice'); if (this.chans.get(id) !== c || dead()) { r.sock.destroy(); return; }
+      c.sock = r.sock; c.send = (d) => { if (r.sock.writableLength < 1 << 18) r.f.write(d); }; send('open'); (async () => { for (;;) send('data', await r.f.frame(1 << 16)); })().catch(() => {}).finally(() => { r.sock.destroy(); end(); });
+    } catch (e) { if (this.chans.get(id) === c) this.chans.delete(id); send('fail', { message: e.message }); }
+  }
   keep() { if (this.at && follow.remember(this.conn, this.at) && this.onMoved) this.onMoved(); }
   emit(ev, d) { for (const w of this.windows) if (!w.isDestroyed()) w.webContents.send('session', ev, d); }
 
@@ -73,16 +84,18 @@ class Session {
   }
 
   // --- Nebenkanal (Steuerung bzw. SSH) ---
-  async side() {
+  // Nie zwei Nebenkanäle zugleich aufbauen, und keinen übrig lassen, wenn das Fenster inzwischen zu ist
+  side() { if (!this.sideP) this.sideP = this.openSide().finally(() => { this.sideP = null; }); return this.sideP; }
+  async openSide() {
     if (this.closing) return;
     if (this.own) {
       if (this.ctl && !this.ctl.sock.destroyed) return;
-      await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); this.ctl = c; this.learn(c.info); this.lastClip = null;
+      await this.auth(); const c = await this.reach(() => A.Control.connect(this.target())); if (this.closing) { c.close(); return; } this.ctl = c; this.learn(c.info); this.lastClip = null;
       store.patch(this.conn.id, { macs: c.info.macs || [], lastUsed: Date.now(), pcid: c.info.salt }); this.conn.pcid = c.info.salt; this.keep();
       this.info = c.info; this.setMonitors(c.monitors);
       if (c.info.mini && !c.info.viewOnly && newer(require('electron').app.getVersion(), c.info.version)) c.send({ op: 'update' }); // Mini-Server zieht nach dem Trennen nach
       this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input, display: !!c.info.display }); }; this.emit('setpw', { can: !!c.info.setpw, store: store.canEncrypt(), weak: !!c.info.setpw && [...(this.password || '')].length < 14 && !((this.conn.pwLater || 0) > Date.now()) }); priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
-      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); c.on('display', (m) => this.emit('display', m)); c.on('vmon', (m) => { if (this.ctl !== c) return; if (m.text) this.emit('notice', m.text); this.vmonState(!!m.on); }); this.vmonStart(c); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
+      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); this.emit('together', this.together()); c.on('close', () => { if (this.ctl === c) this.emit('together', null); }); c.on('rights', (m) => { c.info.rights = m; this.emit('rights', m); }); for (const ev of ['chat', 'call', 'ended']) c.on(ev, (m) => this.emit(ev, m)); c.on('display', (m) => this.emit('display', m)); c.on('vmon', (m) => { if (this.ctl !== c) return; if (m.text) this.emit('notice', m.text); this.vmonState(!!m.on); }); this.vmonStart(c); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
       this.pushClip();
     } else if (this.conn.ssh) {
       if (this.ssh && !this.ssh.closed) return;
@@ -105,7 +118,7 @@ class Session {
     if (!this.conn.ssh) return Promise.reject(new Error('Für Dateien bei dieser Verbindung „SSH“ einschalten (Verbindung bearbeiten).'));
     return Ssh.connect(sshTarget(this.conn, this.password));
   }
-  async files() { if (!this.fs || this.fs.closed) { if (!this.fsP) this.fsP = this.newFs().finally(() => { this.fsP = null; }); this.fs = await this.fsP; } return this.fs; }
+  async files() { if (!this.fs || this.fs.closed) { if (!this.fsP) this.fsP = this.newFs().finally(() => { this.fsP = null; }); this.fs = await this.fsP; if (this.closing) this.fs.close(); } return this.fs; }
 
   // --- Bildschirmkanäle ---
   async openChan(win, id, monitor) {

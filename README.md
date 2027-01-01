@@ -35,6 +35,13 @@ Bei Windows-PCs unter „Im Netzwerk gefunden“:
 - **Steuern anfragen**: Du möchtest den anderen PC steuern, dort muss jemand zustimmen.
 - **Um Hilfe bitten**: Der andere soll deinen PC steuern. Zuerst stimmt man dort zu, dann erscheint bei dir die Rückfrage mit der Zahl. Auf beiden PCs braucht es den normalen Server (nicht Mini) ab 1.6 und „Fernsteuern ohne Passwort nach Rückfrage“.
 
+### Wer ist verbunden? Beenden und einschränken
+Ab 1.15 (nicht beim Mini-Server) zeigt der gesteuerte PC, wer verbunden ist: oben im Hauptfenster, am Symbol im Infobereich und bei Sitzungen ohne Passwort immer in einem kleinen Fenster. Bei Anmeldung mit dem Passwort erscheint das Fenster erst bei Chat oder Anruf. Wer es immer sehen will, schaltet es unter „Dieser PC“ → „Erlaubnisse“ ein.
+- **Trennen** beendet die Sitzung. Eine Einladung oder Erlaubnis ohne Passwort gilt danach nicht mehr. Wer das Passwort hat, kann sich wieder verbinden.
+- **10 min sperren** lässt das Gerät so lange nicht herein, auch nicht mit dem Passwort. Aufheben geht im Hauptfenster.
+- **Strg + Alt + Umschalt + Ende** trennt am PC jederzeit alle, auch wenn die App nicht läuft. Ausnahme: Solange der Bildschirm dort ausgeblendet ist, sind Maus und Tastatur gesperrt; dann hilft Strg+Alt+Entf.
+- **Darf bedienen, Dateien, Zwischenablage** lassen sich während der Sitzung einzeln abschalten. Wieder erlauben kann nur jemand direkt am PC. Wer bedienen darf, kann Dateien natürlich auch auf anderem Weg verschicken, etwa über den Browser dort.
+
 ### Neue IP-Adresse
 Bekommt ein gespeicherter Windows-PC eine andere Adresse (z. B. Kabel statt WLAN), findet RemoteLink ihn im Netz wieder und trägt die neue Adresse selbst ein. Das geht nur, wenn er sich mit dem gespeicherten Passwort ausweist. Über VPN funktioniert die Suche meist nicht.
 
@@ -102,6 +109,15 @@ Fernseher mit AirPlay 2, z. B. Samsung ab 2018, erscheinen von selbst in der Lis
 - Dateien: Knopf „Dateien“, oder Dateien aus dem Explorer/Finder auf das Fenster ziehen.
 - „Eintippen“ tippt den Text der Zwischenablage, z. B. für Passwortfelder.
 - Wirken Cmd und Option am Mac vertauscht: Optionen → „Cmd und Option vertauschen“.
+
+### Gemeinsam: Chat, Sprechen, Zeigen
+Der Knopf **Gemeinsam** (Windows-Server ab 1.15) ist auch da, wenn du nur zusiehst. Am anderen PC muss RemoteLink installiert und jemand angemeldet sein.
+- **Chat**: Der Verlauf wird nirgends gespeichert und ist nach der Sitzung weg.
+- **Sprechen**: Auf der anderen Seite muss jemand annehmen, vorher ist kein Mikrofon offen. Der Ton läuft verschlüsselt direkt zwischen den beiden Geräten. Hörst du zugleich den Ton des PCs mit, wird er leiser, während du sprichst; sonst kämst du als Echo zurück. Ohne Mikrofon kannst du zuhören.
+- **Mit der Maus zeigen** und **Auf dem Bildschirm zeichnen**: erscheint dort über allen Fenstern, ohne die Maus zu bewegen. Striche verblassen nach sechs Sekunden, mit „Stehen lassen“ bleiben sie. Esc beendet. Über Spielen im exklusiven Vollbild ist nichts zu sehen, im randlosen Fenster schon.
+
+### Anderen PC neu starten
+„Optionen“ → **PC neu starten**. RemoteLink verbindet sich danach von selbst wieder, auch bei einer Sitzung ohne Passwort. **Im abgesicherten Modus** startet der PC einmal abgesichert mit Netzwerk, der Start danach ist wieder normal. Ist BitLocker aktiv, lehnt RemoteLink das ab, weil Windows sonst nach dem Wiederherstellungsschlüssel fragen könnte und niemand mehr von außen hineinkäme. Über WLAN oder ein VPN-Programm auf diesem PC ist er abgesichert vielleicht nicht erreichbar; dann hilft ein Neustart vor Ort.
 
 ## Bildprofile, Spielemodus und Controller
 - Profile fassen Bildqualität, Codec und Spielemodus zusammen. Vorgegeben sind „Spielen (LAN)“, „Volle Leistung (LAN)“, „Ausgewogen (WLAN)“ und „Sparsam (VPN)“; ändern und neue anlegen kannst du unter Einstellungen → Bildprofile. Dort legst du auch den Standard fest. Jede Verbindung kann ein anderes Profil verwenden, und unter „Bild“ wechselst du es während der Sitzung oder änderst einzelne Werte nur für diesen PC.

@@ -11,7 +11,7 @@ import (
 )
 
 type logInput struct {
-	nullInput
+	Input
 	n, freed int
 }
 
