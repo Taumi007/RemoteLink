@@ -32,6 +32,7 @@ func (c com) call(i int, a ...uintptr) (uintptr, uint32) {
 	return r, uint32(r)
 }
 func bad(hr uint32) bool { return hr&0x80000000 != 0 }
+
 //go:uintptrescapes
 func (c com) try(what string, i int, a ...uintptr) error {
 	if _, hr := c.call(i, a...); bad(hr) {
