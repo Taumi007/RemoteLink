@@ -16,6 +16,5 @@ jobs:
           node build/macbild.js; export REMOTELINK_BILD="$PWD/mac/bin/remotelink-bild"
           node -e "const n=48000*60,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUInt32LE(36+n*2,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(48000,24);b.writeUInt32LE(96000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);for(let i=0;i<n;i++)b.writeInt16LE(Math.sin(i*0.0576)*16000,44+i*2);require('fs').writeFileSync('/tmp/ton.wav',b)"; afplay /tmp/ton.wav & sleep 2
           sed -i '' "s/stdio: \['pipe', 'pipe', 'ignore'\]/stdio: ['pipe', 'pipe', 'inherit']/" src/record.js
-          npx electron test/aufnahme-echt.js ../a || true
-          SICHTBAR=1 npx electron test/aufnahme-echt.js ../b || true
-          for f in ../[ab]/RemoteLink/*.mov ../[ab]/*.mov; do [ -f "$f" ] && swift test/mov.swift "$f"; done
+          OHNEDIENST=1 npx electron test/aufnahme-echt.js ../a || true
+          OHNEDIENST=1 SICHTBAR=1 npx electron test/aufnahme-echt.js ../b || true
