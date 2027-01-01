@@ -1,5 +1,6 @@
 // Empfängt die Video-Bereiche des eigenen Servers (H.265/H.264 mit Startcodes) und reiht sie in die
 // Zeichenwarteschlange der VNC-Bibliothek ein, damit Kacheln und Video in der richtigen Reihenfolge landen.
+import { inOrder } from './sps.js';
 export const ENC = 0x524c5631; export const H264 = 1; export const HEVC = 2;
 const COLOR = { primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'bt709', fullRange: false };
 const hex = (n) => n.toString(16).padStart(2, '0');
@@ -35,13 +36,15 @@ export class Decoder {
   reset() { if (this.dec && this.dec.state !== 'closed') this.dec.close(); this.dec = null; for (const p of this.wait.splice(0)) p.done(null); }
   close() { this.reset(); }
   broken(e) { console.log('Video:', this.stats.codec, e.message); this.reset(); this.fail(e); }
+  get queue() { return this.dec && this.dec.state === 'configured' ? this.dec.decodeQueueSize : 0; }
   // Gibt einen Platzhalter zurück, der fertig wird, sobald das Bild dekodiert ist
   decode(data, codec, key, fresh, w, h) {
     if (fresh || !this.dec) {
       this.reset(); if (!key) return null; const name = codecString(data, codec); if (!name) { this.broken(new Error('Kopfdaten fehlen')); return null; }
-      const dec = new VideoDecoder({ error: (e) => { if (this.dec === dec) this.broken(e); }, output: (f) => { this.miss = 0; const p = this.wait.shift(); if (!p || p.ready) { f.close(); return; } p.done(f); } });
+      const dec = new VideoDecoder({ error: (e) => { if (this.dec === dec) this.broken(e); }, output: (f) => { this.miss = 0; const p = this.wait.shift(); if (!p || p.ready) { if (this.late) this.late(f); else f.close(); return; } p.done(f); } });
       this.dec = dec; dec.configure({ codec: name, codedWidth: w, codedHeight: h, optimizeForLatency: true, colorSpace: COLOR, ...(codec === HEVC ? { hardwareAcceleration: 'prefer-hardware' } : {}) });
     }
+    if (key && codec === H264) data = inOrder(data);
     const p = { ready: false, frame: null }; p.promise = new Promise((r) => { p.done = (f) => { if (p.ready) return; clearTimeout(p.t); p.frame = f; p.ready = true; r(); }; }); this.wait.push(p);
     // Manche Decoder geben ein Bild erst mit dem nächsten her, manche gar keines: nicht ewig warten
     p.t = setTimeout(() => { p.done(null); if (++this.miss === 20) this.broken(new Error('Der Decoder liefert kein Bild')); }, 300);

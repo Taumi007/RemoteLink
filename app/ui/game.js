@@ -12,9 +12,17 @@ export class Game {
   constructor({ rfb, wish, pic, open, close, send, note, fail, bad, key }) {
     Object.assign(this, { rfb, pic, close, note, fail, bad, key }); this.raw = send; this.id = `g${crypto.randomUUID()}`; this.on = false; this.dead = false; this.info = null; this.frames = []; this.clock = null; this.stat = {}; this.times = []; this.seen = 0;
     this.cv = document.createElement('canvas'); this.cv.className = 'macvideo game'; this.cv.hidden = true; document.querySelector('#screen').append(this.cv); this.cx = this.cv.getContext('2d', { alpha: false, desynchronized: true });
-    this.mk(); this.pads = new Pads((d) => this.send(d), note); this.mouse = new Grab(this); queueMicrotask(() => open(this.id, wish));
+    this.got = 0; this.born = now(); this.watch = setInterval(() => this.check(), 1000); this.mk(); this.pads = new Pads((d) => this.send(d), note); this.mouse = new Grab(this); queueMicrotask(() => open(this.id, wish));
   }
-  mk() { this.dec = new Decoder((e) => { const c = this.dec.stats.codec; if (!this.dead && !this.bad(c)) { this.stop(); this.fail(`Dieses Gerät kommt mit dem Video nicht zurecht: ${e.message}`); } }); }
+  // Ein Bild, das später kam als erwartet, ist immer noch das neueste
+  paint(f, w, h) { if (this.cv.width !== w || this.cv.height !== h) { this.cv.width = w; this.cv.height = h; } this.cx.drawImage(f, 0, 0, w, h); f.close(); if (!this.on) { this.on = true; this.cv.hidden = false; } this.place(); const t = now(); this.seen++; this.times.push(t); while (this.times[0] < t - 1000) this.times.shift(); return t; }
+  // Nie still stehen bleiben: Kommt nach ein paar Sekunden kein Bild zustande, anderer Codec oder zurück zum normalen Bild
+  check() {
+    if (this.dead || this.seen || document.hidden) { if (this.seen) clearInterval(this.watch); return; } const t = now() - Math.max(this.born, this.first || 0); if (t < (this.got ? 4000 : 20000)) return; console.log('Spielemodus ohne Bild:', this.state());
+    if (this.got && this.dec.stats.codec === 2 && this.bad(2)) { this.born = now(); return; } const w = this.state(); this.stop(); this.fail(`Der Spielemodus zeigt hier kein Bild, darum läuft wieder das normale. (${w})`);
+  }
+  state() { const i = this.info; return `${i ? `${i.w}×${i.h} ${i.codec === 2 ? 'H.265' : 'H.264'}, ${i.name}${i.gpu ? ', Grafikkarte' : `, Prozessor: ${i.why || ''}`}` : 'keine Antwort vom PC'}; ${this.got} Bilder angekommen, ${this.seen} gezeigt`; }
+  mk() { this.dec = new Decoder((e) => { const c = this.dec.stats.codec; if (!this.dead && !this.bad(c)) { this.stop(); this.fail(`Dieses Gerät kommt mit dem Video nicht zurecht: ${e.message}`); } }); this.dec.late = (f) => { if (this.dead) f.close(); else this.paint(f, this.dec.stats.w, this.dec.stats.h); }; }
   get stats() { return this.dec.stats; }
   send(d) { if (!this.dead) this.raw(this.id, d instanceof Uint8Array ? d : enc.encode(JSON.stringify(d))); }
   set(wish, pic) { this.pic = pic; this.send({ op: 'wish', wish }); }
@@ -27,19 +35,19 @@ export class Game {
   }
   pad(why) { if (why !== 'treiber') this.note(`Controller: ${why}`); else this.onDriver?.(); }
   frame(d) {
-    const t = now(); const f = head(d); this.dec.stats.hw = f.hw; const p = this.dec.decode(f.data, f.codec, f.key, f.fresh, f.w, f.h); const late = this.dec.wait.length > 3; const ack = () => this.send({ op: 'ack' });
+    const t = now(); const f = head(d); if (!this.got++) this.first = t; this.dec.stats.hw = f.hw; const p = this.dec.decode(f.data, f.codec, f.key, f.fresh, f.w, f.h); const late = this.dec.queue > 3; // nur was der Decoder noch gar nicht angefasst hat; Zurückgehaltenes braucht Nachschub
+    const ack = () => this.send({ op: 'ack' });
     if (!p) { ack(); if (!this.dead && !f.key) this.send({ op: 'key' }); return; } if (!late) ack();
     p.promise.then(() => {
       if (late) ack(); if (this.dead || !p.frame) { p.frame?.close(); return; } const t2 = now();
-      if (this.cv.width !== f.w || this.cv.height !== f.h) { this.cv.width = f.w; this.cv.height = f.h; } this.cx.drawImage(p.frame, 0, 0, f.w, f.h); p.frame.close(); if (!this.on) { this.on = true; this.cv.hidden = false; } this.place(); const t3 = now();
-      this.seen++; this.times.push(t3); while (this.times[0] < t3 - 1000) this.times.shift(); if (f.still || !this.clock) return;
+      const t3 = this.paint(p.frame, f.w, f.h); if (f.still || !this.clock) return;
       const srv = f.out + this.clock.off; this.frames.push({ wait: f.wait, conv: f.conv, enc: f.enc, net: Math.max(0, f.at - srv), ipc: Math.max(0, t - f.at), dec: t2 - t, draw: t3 - t2 }); if (this.frames.length > 400) this.frames.shift();
     });
   }
   // Über das VNC-Bild legen, das darunter Maus und Tastatur annimmt
   place() { const c = this.rfb._canvas.getBoundingClientRect(); const b = this.cv.parentElement.getBoundingClientRect(); const s = this.cv.style; const v = [c.left - b.left, c.top - b.top, c.width, c.height].map((x) => `${x}px`); ['left', 'top', 'width', 'height'].forEach((k, i) => { if (s[k] !== v[i]) s[k] = v[i]; }); }
   live() { const t = now(); while (this.times.length && this.times[0] < t - 1000) this.times.shift(); return { ...this.stat, fps: this.times.length }; }
-  stop() { if (this.dead) return; this.pads.stop(); this.mouse.stop(); this.dead = true; this.dec.close(); this.cv.remove(); this.close(this.id); }
+  stop() { if (this.dead) return; clearInterval(this.watch); this.pads.stop(); this.mouse.stop(); this.dead = true; this.dec.close(); this.cv.remove(); this.close(this.id); }
 }
 
 // Maus einfangen: Versteckt das Spiel den Zeiger, zählen nur noch Bewegungen, nicht mehr die Stelle
@@ -76,7 +84,7 @@ export function text(g) {
 export function panel(get, { copy, analyse, close }) {
   const box = el('div', { id: 'gstat' }); let b = null; const row = (t) => { const v = el('b'); const f = el('i'); return { r: el('div', { class: 'gr' }, el('span', {}, t), el('div', { class: 'gb' }, f), v), v, f }; };
   const draw = () => {
-    const g = get(); if (!g || !g.info || !g.frames.length) { b = null; box.replaceChildren(el('div', { class: 'dim' }, g ? 'Warte auf bewegte Bilder …' : 'Messwerte gibt es nur im Spielemodus.'), el('div', { class: 'row' }, el('button', { class: 'flat', onclick: close }, 'Schließen'))); return; }
+    const g = get(); if (!g || !g.info || !g.frames.length) { b = null; box.replaceChildren(el('div', { class: 'dim' }, g ? 'Warte auf bewegte Bilder …' : 'Messwerte gibt es nur im Spielemodus.'), g && el('div', { class: 'dim' }, g.state()), el('div', { class: 'row' }, g && el('button', { class: 'flat', onclick: () => copy(`RemoteLink Spielemodus: ${get()?.state()}`) }, 'Kopieren'), el('button', { class: 'flat', onclick: close }, 'Schließen'))); return; }
     if (!b) { b = { h: el('b'), sub: el('div', { class: 'dim' }), rows: PARTS.map(([, t]) => row(t)), sum: el('div', { class: 'gsum' }), say: el('div') }; box.replaceChildren(b.h, b.sub, ...b.rows.map((x) => x.r), b.sum, b.say, el('div', { class: 'row wrap' }, el('button', { class: 'flat', onclick: () => copy(text(get())) }, 'Kopieren'), el('button', { class: 'flat', onclick: analyse }, 'Analyse …'), el('button', { class: 'flat', onclick: close }, 'Schließen'))); }
     const s = summary(g.frames); const c = g.live(); const i = g.info; b.h.textContent = `${c.fps} Bilder/s · ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s`; b.sub.textContent = `${title(i)} · ${i.gpu ? 'auf der Grafikkarte' : i.hw ? 'Hardware' : 'Prozessor'} · Netz ${num(g.clock?.rtt || 0)} ms`; const top = Math.max(4, ...PARTS.map(([k]) => s[k]));
     PARTS.forEach(([k], n) => { b.rows[n].v.textContent = num(s[k]); b.rows[n].f.style.width = `${s[k] / top * 100}%`; }); b.sum.textContent = `Zusammen ${num(s.total)} ms, selten bis ${num(s.worst)} ms. Dazu kommen Monitor und Maus hier.`; b.say.replaceChildren(...verdict(s, i, c).map((t) => el('p', {}, t)));

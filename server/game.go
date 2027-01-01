@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"math"
 	"sync"
@@ -113,6 +114,9 @@ func (f *gameFlow) out(now time.Time) { f.mu.Lock(); f.sent = append(f.sent, now
 func (f *gameFlow) room(now time.Time) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if len(f.sent) > 0 && now.Sub(f.sent[0]) > 2*time.Second { // Bestätigungen verloren: nicht ewig warten
+		f.sent = nil
+	}
 	return len(f.sent) == 0 || len(f.sent) < 16 && now.Sub(f.sent[0]) < f.low+30*time.Millisecond
 }
 
@@ -165,7 +169,7 @@ func serveGame(c *frameConn, viewOnly bool) error {
 }
 
 func (g *gameSession) loop(stop chan struct{}) error {
-	fails, noGPU := 0, ""
+	fails, noGPU, empty := 0, "", 0
 	for {
 		select {
 		case <-stop:
@@ -218,19 +222,33 @@ func (g *gameSession) loop(stop chan struct{}) error {
 			}
 			end()
 		}()
-		first, began := true, time.Now()
+		first, began, was := true, time.Now(), g.n
 		err = src.run(part, g.gate, func(p gamePacket) { g.emit(i, p, first); first = false })
 		close(quit)
 		g.mu.Lock()
 		g.src = nil
 		g.mu.Unlock()
 		src.close()
+		log.Printf("Spielemodus: %d Bilder in %v gesendet, Ende: %v", g.n-was, time.Since(began).Round(time.Second/10), err)
+		if errors.Is(err, errGameSize) { // Auflösungswechsel; ohne ein einziges Bild stimmt etwas anderes nicht
+			if empty++; g.n != was {
+				empty = 0
+			}
+			if empty >= 5 {
+				empty, err = 0, fmt.Errorf("Aufnahme bricht immer gleich ab: %v", err)
+				if i.GPU {
+					noGPU = err.Error()
+				}
+			} else {
+				time.Sleep(time.Duration(empty) * 100 * time.Millisecond)
+			}
+		}
 		if err != nil && !errors.Is(err, errGameSize) {
 			log.Printf("Spielemodus: %v", err)
 			if time.Since(began) > 10*time.Second {
 				fails = 0
 			}
-			if fails++; i.GPU && fails >= 3 {
+			if fails++; i.GPU && fails >= 2 {
 				noGPU, fails = err.Error(), 0
 			} else if fails > 20 {
 				g.json(map[string]any{"error": err.Error()})
@@ -468,7 +486,7 @@ func (g *cpuGame) close()           { g.enc.Close(); g.cap.Close() }
 func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)) error {
 	step := time.Second / time.Duration(g.i.FPS)
 	next := time.Now()
-	first, still := true, 0
+	first, still, misses := true, 0, 0
 	var prev []byte
 	for {
 		select {
@@ -516,9 +534,15 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 			return err
 		}
 		if len(data) == 0 || first && !key {
+			if misses++; misses > 100 {
+				return errors.New("Encoder liefert keine Bilder")
+			}
+			if first {
+				g.want.Store(true)
+			}
 			continue
 		}
-		first = false
+		first, misses = false, 0
 		out(gamePacket{data: data, key: key, still: same, at: gameMs(t0.Sub(gameStart)), wait: float32(gameMs(t1.Sub(t0))), conv: float32(gameMs(t2.Sub(t1))), encd: float32(gameMs(time.Since(t2)))})
 	}
 }

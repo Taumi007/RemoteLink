@@ -487,11 +487,11 @@ func (g *gpuGame) acquire() (at time.Time, wait time.Duration, got bool, err err
 		return
 	}
 	if bad(hr) || res == 0 {
-		return at, 0, false, errGameSize
+		return at, 0, false, fmt.Errorf("%w (0x%08X)", errGameSize, hr)
 	}
 	defer g.dup.call(14)
 	defer res.release()
-	if info.present == 0 { // nur der Zeiger
+	if info.present == 0 && g.dirty { // nur der Zeiger; das allererste Bild trägt manchmal auch keine Zeit
 		return
 	}
 	g.comp.Add(int32(info.frames))
@@ -502,13 +502,16 @@ func (g *gpuGame) acquire() (at time.Time, wait time.Duration, got bool, err err
 	defer t.release()
 	var desc texDesc
 	t.call(10, uintptr(unsafe.Pointer(&desc)))
-	if int(desc.W) != g.a.W || int(desc.H) != g.a.H || desc.Format != 87 {
-		return at, 0, false, errGameSize
+	if desc.Format != 87 { // z. B. HDR
+		return at, 0, false, fmt.Errorf("Bildformat %d", desc.Format)
+	}
+	if int(desc.W) != g.a.W || int(desc.H) != g.a.H {
+		return at, 0, false, fmt.Errorf("%w: Aufnahme %d×%d statt %d×%d", errGameSize, desc.W, desc.H, g.a.W, g.a.H)
 	}
 	g.ctx.call(47, uintptr(g.src), uintptr(t))
 	var now int64
 	pQPC.Call(uintptr(unsafe.Pointer(&now)))
-	if g.freq > 0 && now > info.present {
+	if g.freq > 0 && info.present > 0 && now > info.present {
 		wait = min(time.Duration(float64(now-info.present)/float64(g.freq)*1e9), time.Second)
 	}
 	return time.Now().Add(-wait), wait, true, nil
