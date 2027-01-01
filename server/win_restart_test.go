@@ -53,6 +53,8 @@ func TestWindowsSafeMode(t *testing.T) {
 
 func TestWindowsEndKey(t *testing.T) {
 	hit := make(chan bool, 4)
+	endKey(false, nil) // andere Tests lassen sie belegt
+	time.Sleep(300 * time.Millisecond)
 	endKey(true, func() { hit <- true })
 	time.Sleep(500 * time.Millisecond)
 	press := func() {
