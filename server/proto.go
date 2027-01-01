@@ -472,7 +472,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})

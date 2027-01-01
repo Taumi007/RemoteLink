@@ -16,6 +16,9 @@ import (
 const (
 	codecH264 = 1
 	codecHEVC = 2
+	// nur im Spielemodus: unkomprimiert, mit vollen Farben (BGRX) oder halber Farbauflösung (NV12)
+	codecRaw   = 4
+	codecRaw12 = 8
 
 	encVideo = 0x524c5631 // eigene Kodierung im Bildstrom ("RLV1")
 

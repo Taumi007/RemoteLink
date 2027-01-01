@@ -6,19 +6,45 @@ export function summary(frames) {
   const o = {}; for (const [k] of PARTS) o[k] = mean(frames.map((f) => f[k])); const t = frames.map((f) => PARTS.reduce((a, [k]) => a + f[k], 0));
   o.total = mean(t); o.worst = quant(t, 0.99); o.netMid = quant(frames.map((f) => f.net), 0.5); o.netBad = quant(frames.map((f) => f.net), 0.97); return o;
 }
+export const CODEC = { 1: 'H.264', 2: 'H.265', 4: 'Unkomprimiert', 8: 'Unkomprimiert, halbe Farben' }; export const VIDEO = { 1: 'h264', 2: 'h265', 4: 'raw', 8: 'raw12' };
+export const speed = (m) => (m >= 1000 ? `${(m / 1000).toLocaleString('de-AT', { maximumFractionDigits: 1 })} Gbit/s` : `${Math.round(m)} Mbit/s`);
+// Mbit/s für unkomprimierte Bilder: 4 = vier Byte je Bildpunkt, 8 = eineinhalb
+export const rawNeed = (codec, w, h, fps) => w * h * (codec === 4 ? 4 : 1.5) * 8 * fps * 1.03 / 1e6;
+// Warnung, wenn die Datenrate der langsameren Netzwerkkarte zu nahe kommt; sonst ''
+export function tight(need, { here = 0, there = 0 } = {}) {
+  const l = [here, there].filter((x) => x > 0); if (!l.length || !need) return ''; const link = Math.min(...l); if (need <= link * 0.8) return ''; const who = here === there ? 'Die Netzwerkkarten schaffen' : link === there ? 'Die Netzwerkkarte des anderen PCs schafft' : 'Die Netzwerkkarte hier schafft';
+  return `Achtung: ${who} nur ${speed(link)}. ${need > link * 0.95 ? 'Das reicht nicht, es werden Bilder ausfallen.' : 'Das ist zu knapp, andere Übertragungen würden stören.'} Weniger Bilder, kleinere Auflösung oder ein Codec helfen.`;
+}
 // s: Mittelwerte, i: Angaben des Servers, c: { composed, sent, skips, fps } je Sekunde. Liefert Sätze, wichtigster zuerst.
 export function verdict(s, i, c) {
-  const out = []; const frame = 1000 / i.fps; const ms = (x) => `${x.toLocaleString('de-AT', { maximumFractionDigits: 1 })} ms`;
-  if (!i.hw) out.push('Dort kodiert der Prozessor, nicht die Grafikkarte. Das ist die größte Bremse.'); else if (!i.gpu) out.push('Das Bild läuft dort über den Prozessor statt nur über die Grafikkarte. Das kostet Zeit.');
+  const out = []; const warn = tight(i.need, i.links); if (warn) out.push(warn); const raw = i.codec >= 4; const frame = 1000 / i.fps; const ms = (x) => `${x.toLocaleString('de-AT', { maximumFractionDigits: 1 })} ms`;
+  if (!i.hw) out.push('Dort kodiert der Prozessor, nicht die Grafikkarte. Das ist die größte Bremse.'); else if (!i.gpu && !raw) out.push('Das Bild läuft dort über den Prozessor statt nur über die Grafikkarte. Das kostet Zeit.');
   if (s.dec > frame * 0.95) out.push(`Dieses Gerät dekodiert zu langsam (${ms(s.dec)} je Bild). Kleinere Auflösung, weniger Bilder oder den anderen Codec probieren.`);
-  else if (s.conv + s.enc > frame * 0.95) out.push(`Der Encoder dort ist am Anschlag (${ms(s.conv + s.enc)} je Bild). Kleinere Auflösung oder weniger Bilder pro Sekunde probieren.`);
+  else if (s.conv + s.enc > frame * 0.95) out.push(`${raw ? 'Das Umrechnen' : 'Der Encoder'} dort ist am Anschlag (${ms(s.conv + s.enc)} je Bild). Kleinere Auflösung oder weniger Bilder pro Sekunde probieren.`);
   else if (c.skips > i.fps * 0.1) out.push('Es stauen sich Bilder auf dem Weg hierher. Kleinere Datenrate oder Kabel statt WLAN probieren.');
   else if (c.composed >= 0 && c.composed < i.fps * 0.85 && c.composed > 5) out.push(`Der PC dort zeichnet selbst nur ${c.composed} Bilder/s. Die Übertragung hält mit, mehr müsste vom Spiel oder vom Monitor kommen (${i.hz} Hz).`);
   if (s.netBad > s.netMid + 15) out.push('Die Leitung stockt immer wieder kurz. Das ist typisch für WLAN.');
   if (!out.length) { const [k, t] = PARTS.reduce((a, b) => (s[b[0]] > s[a[0]] ? b : a)); out.push(s[k] < 2 ? 'Alles im grünen Bereich, kein Engpass.' : `Kein Engpass. Am meisten Zeit braucht „${t}“ (${ms(s[k])}).`); } return out;
 }
-// Was die Analyse hergibt: höchste Bildrate je Auflösung und Codec
+// Alle gemessenen Arten bewerten. can: so viele Bilder/s gehen dauerhaft, lat: geschätzte ms je Bild, need: Mbit/s, bad: warum nicht
+export function rate(r) {
+  const hz = r.hz || 60; const cap = Math.min(...[r.mbit, r.links?.here, r.links?.there].filter((x) => x > 0)); const gpu = new Set(r.cases.filter((c) => c.gpu && !c.err).map((c) => c.codec));
+  return r.cases.map((c) => {
+    const o = { ...c, can: 0, lat: 0, need: 0, bad: '' }; if (c.err) { o.bad = 'geht dort nicht'; return o; } if (!(c.dec > 0)) { o.bad = 'geht hier nicht'; return o; }
+    const raw = c.codec >= 4; o.can = Math.floor(Math.min(c.fps || c.dec, c.dec) * 0.85); const fps = Math.min(o.can, hz); const line = (c.bytes || 0) * 8 / 1000 / (r.mbit || 1000); o.lat = c.ms + line + (raw ? (c.show || 0) + c.w * c.h * 4 / 8e6 : 1000 / c.dec); // unkomprimiert muss das Bild erst von der Grafikkarte geholt werden, mit etwa 8 GB/s
+    o.need = raw ? rawNeed(c.codec, c.w, c.h, fps) : c.kbit ? c.kbit / 1000 : (c.bytes || 0) * 8 * fps / 1e6;
+    if (o.need > cap * 0.8) o.bad = 'zu viel für die Leitung'; else if (!c.gpu && !raw && gpu.has(c.codec)) o.bad = 'nur zum Vergleich'; return o;
+  });
+}
+// Beste Einstellung: zuerst volle Auflösung und Bildrate, dann wenig Verzögerung, dann mehr Datenrate
 export function advice(r) {
-  const l = r.cases.filter((c) => !c.err && c.dec > 0).map((c) => ({ ...c, can: Math.floor(Math.min(c.fps, c.dec) * 0.85) })); if (!l.length) return null;
-  const score = (c) => Math.min(c.can, r.hz || 60) * Math.sqrt(c.w * c.h) * (c.codec === 2 ? 1.1 : 1); return l.reduce((a, b) => (score(b) > score(a) ? b : a));
+  const hz = r.hz || 60; const l = rate(r).filter((c) => !c.bad); if (!l.length) return null; const score = (c) => Math.min(c.can, hz) * Math.sqrt(c.w * c.h); const top = Math.max(...l.map(score)); const good = l.filter((c) => score(c) >= top * 0.97);
+  const base = good.filter((c) => !c.kbit); const best = (base.length ? base : good).reduce((a, b) => (b.lat < a.lat - 0.3 || (Math.abs(b.lat - a.lat) <= 0.3 && b.codec !== 1 && a.codec === 1) ? b : a)); if (best.codec >= 4) return best;
+  return good.filter((c) => c.codec === best.codec && c.h === best.h && c.kbit && c.kbit / 1000 <= r.mbit * 0.5 && c.lat <= best.lat + 1).reduce((a, b) => (b.kbit > (a.kbit || 0) ? b : a), best);
+}
+// Die Einstellung als Werte für das Bildprofil
+export function setting(b, hz) { const fps = [240, 165, 144, 120, 90, 60, 30].find((x) => x <= b.can) || 30; return { mode: 'game', video: VIDEO[b.codec], height: b.full ? 0 : b.h, fps: hz && b.can >= hz ? 0 : fps, kbit: b.codec < 4 && b.kbit || 0 }; }
+// Eingabe bis Bild. l: je Klick { way, app, back, total } in ms
+export function inputSummary(l, lost = 0) {
+  const o = { n: l.length, lost }; for (const k of ['way', 'app', 'back', 'total']) o[k] = mean(l.map((x) => x[k])); o.mid = quant(l.map((x) => x.total), 0.5); o.worst = quant(l.map((x) => x.total), 0.95); return o;
 }

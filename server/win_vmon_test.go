@@ -14,6 +14,7 @@ func TestWindowsVmon(t *testing.T) {
 	if os.Getenv("VMONTEST") == "" {
 		t.Skip("nur auf einem Wegwerf-PC")
 	}
+	pSetDpiCtx.Call(^uintptr(3)) // wie im richtigen Programm: echte Bildpunkte
 	before := listMonitors()
 	b := time.Now()
 	if err := installVmon(); err != nil {

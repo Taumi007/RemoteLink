@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"net"
 )
 
 // Auflösung umstellen gibt es in der Miniversion nicht.
@@ -26,6 +27,8 @@ func removeVmon()                      {}
 func vmonState() string                { return "" }
 func realMonitor() bool                { return true }
 func installVmon() error               { return errors.New("nicht in der Miniversion") }
+
+func linkMbit(net.Conn) int { return 0 }
 
 type vmonHub struct{}
 

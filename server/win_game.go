@@ -305,7 +305,7 @@ func gpuEnd() {
 var errGameBusy = errors.New("Bildschirm gerade nicht aufnehmbar")
 
 func newGameSource(w gameWish, why string) (gameSource, error) {
-	if why == "" {
+	if why == "" && w.Codecs&(codecRaw|codecRaw12) == 0 {
 		if gpuCrashed() {
 			return newCPUGame(w, "Grafiktreiber beim letzten Versuch abgestürzt")
 		}
@@ -528,14 +528,16 @@ func (g *gpuGame) acquire() (at time.Time, wait time.Duration, got bool, err err
 
 // ---- Analyse ----
 
-func benchEncoder(w gameWish) benchResult {
+func benchEncoder(w gameWish, cpu bool) benchResult {
 	res := make(chan benchResult, 1)
 	go func() {
 		runtime.LockOSThread()
 		windows.CoInitializeEx(0, 0)
 		var r benchResult
 		err := errors.New("beim letzten Versuch abgestürzt")
-		if !gpuCrashed() {
+		if cpu {
+			err = errors.New("nur zum Vergleich")
+		} else if !gpuCrashed() {
 			gpuBegin()
 			r, err = benchGPU(w)
 			gpuEnd()
@@ -566,8 +568,12 @@ func benchGPU(w gameWish) (r benchResult, err error) {
 	defer ad.release()
 	r.Codec, r.HW, r.GPU = w.Codecs, true, true
 	r.W, r.H = gameSize(a.W, a.H, w.Height)
+	kbit := w.Kbit
+	if kbit == 0 {
+		kbit = gameRate(r.W, r.H, 120, w.Quality)
+	}
 	var p gpuPipe
-	if err = p.open(ad, a.W, a.H, r.W, r.H, 120, gameRate(r.W, r.H, 120, w.Quality), w.Codecs, benchPicture(a.W, a.H+256)); err != nil {
+	if err = p.open(ad, a.W, a.H, r.W, r.H, 120, kbit, w.Codecs, benchPicture(a.W, a.H+256)); err != nil {
 		return r, err
 	}
 	defer p.close()

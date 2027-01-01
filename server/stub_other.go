@@ -198,6 +198,7 @@ func (f *fake) Grab() (int, int, []byte, error) {
 	f.size()
 	p := make([]byte, f.w*f.h*4)
 	defer fakeMotion(p, f)
+	defer drawProbe(p, f.w)
 	for y := 0; y < f.h; y++ {
 		for x := 0; x < f.w; x++ {
 			o := (y*f.w + x) * 4

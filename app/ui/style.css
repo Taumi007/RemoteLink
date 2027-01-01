@@ -82,3 +82,5 @@ textarea { resize: vertical; } #found .item, #list .item { flex-wrap: wrap; }
 .gr { display: grid; grid-template-columns: 168px 1fr 38px; gap: 8px; align-items: center; } .gr b { text-align: right; font-weight: 500; } .gb { height: 6px; border-radius: 3px; background: #2a2e36; overflow: hidden; } .gb i { display: block; height: 100%; border-radius: 3px; background: #f0895f; } .gsum { border-top: 1px solid #343943; padding-top: 6px; }
 .bres { display: grid; gap: 12px; } .bres table { border-collapse: collapse; width: 100%; font-size: 13px; } .bres th { text-align: left; font-weight: 500; color: var(--dim); } .bres th, .bres td { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--line); } .bres td { user-select: text; }
 #list .item .grow { min-width: 150px; } #list .item .sub { white-space: normal; }
+
+.bres tr.best td { font-weight: 600; } .load { margin: 0; }

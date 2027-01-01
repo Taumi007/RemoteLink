@@ -50,7 +50,9 @@ type gameInfo struct {
 	H     int    `json:"h"`
 	FPS   int    `json:"fps"`
 	Hz    int    `json:"hz"`
-	Why   string `json:"why,omitempty"` // warum nicht über die Grafikkarte
+	Why   string `json:"why,omitempty"`  // warum nicht über die Grafikkarte
+	Link  int    `json:"link,omitempty"` // Mbit/s der Netzwerkkarte hier
+	Need  int    `json:"need,omitempty"` // Mbit/s, die diese Einstellung höchstens braucht
 }
 
 // gameSource nimmt auf und kodiert. run endet bei Fehlern oder wenn stop zu ist; gate liefert false, wenn
@@ -95,6 +97,7 @@ type gameFlow struct {
 	sent []time.Time
 	low  time.Duration
 	skip int
+	max  int // höchstens so viele Bilder unterwegs, 0 = 16
 }
 
 func (f *gameFlow) ack(now time.Time) {
@@ -118,7 +121,11 @@ func (f *gameFlow) room(now time.Time) bool {
 	if len(f.sent) > 0 && now.Sub(f.sent[0]) > 2*time.Second { // Bestätigungen verloren: nicht ewig warten
 		f.sent = nil
 	}
-	return len(f.sent) == 0 || len(f.sent) < 16 && now.Sub(f.sent[0]) < f.low+30*time.Millisecond
+	n := 16
+	if f.max > 0 {
+		n = f.max
+	}
+	return len(f.sent) == 0 || len(f.sent) < n && now.Sub(f.sent[0]) < f.low+30*time.Millisecond
 }
 
 type gameSession struct {
@@ -208,10 +215,17 @@ func (g *gameSession) loop(stop chan struct{}) error {
 		}
 		g.rate, g.fps = g.top, i.FPS
 		g.flow.mu.Lock()
-		g.flow.sent = nil
+		g.flow.sent, g.flow.max = nil, 0
+		if src.info().Codec >= codecRaw {
+			g.flow.max = 2 // große Bilder dürfen sich nicht stauen
+		}
 		g.flow.mu.Unlock()
 		g.mu.Unlock()
 		src.setRate(g.rate)
+		i.Link, i.Need = linkMbit(g.c.Conn), g.rate/1000
+		if i.Codec >= codecRaw {
+			i.Need = rawMbit(i.Codec, i.W, i.H, i.FPS)
+		}
 		log.Printf("Spielemodus: %s, %dx%d, %d Bilder/s, %d kbit/s, Hardware %v, auf der Grafikkarte %v %s", i.Name, i.W, i.H, i.FPS, g.rate, i.HW, i.GPU, i.Why)
 		g.json(map[string]any{"info": i, "kbit": g.rate})
 		part := make(chan struct{})
@@ -300,7 +314,12 @@ func (g *gameSession) gate() bool {
 const gameHead = 1 + 4 + 2 + 4 + 8 + 12 + 8
 
 func (g *gameSession) emit(i gameInfo, p gamePacket, first bool) {
-	b := make([]byte, 4+gameHead, 4+gameHead+len(p.data))
+	raw := len(p.data) > 1<<20 // große Bilder nicht noch einmal umkopieren
+	size := 4 + gameHead + len(p.data)
+	if raw {
+		size = 4 + gameHead
+	}
+	b := make([]byte, 4+gameHead, size)
 	g.n++
 	h := b[4:]
 	h[0] = 1
@@ -318,15 +337,21 @@ func (g *gameSession) emit(i gameInfo, p gamePacket, first bool) {
 		binary.BigEndian.PutUint32(h[19+4*k:], math.Float32bits(v))
 	}
 	binary.BigEndian.PutUint64(h[31:], math.Float64bits(gameClock()))
-	b = append(b, p.data...)
-	binary.BigEndian.PutUint32(b, uint32(len(b)-4))
+	if !raw {
+		b = append(b, p.data...)
+	}
+	binary.BigEndian.PutUint32(b, uint32(gameHead+len(p.data)))
 	g.flow.out(time.Now())
 	g.sent.Add(1)
-	g.bytes.Add(int64(len(b)))
+	g.bytes.Add(int64(4 + gameHead + len(p.data)))
 	g.c.mu.Lock()
 	defer g.c.mu.Unlock()
 	g.c.SetWriteDeadline(time.Now().Add(20 * time.Second))
-	if _, err := g.c.Conn.Write(b); err != nil {
+	_, err := g.c.Conn.Write(b)
+	if err == nil && raw {
+		_, err = g.c.Conn.Write(p.data)
+	}
+	if err != nil {
 		g.c.Close()
 	}
 }
@@ -373,6 +398,12 @@ func (g *gameSession) reader(viewOnly bool) error {
 	pads := newPads(func(n int, big, small byte) { g.json(map[string]any{"rumble": []int{n, int(big), int(small)}}) })
 	defer pads.close()
 	told := false
+	var pr prober
+	defer func() {
+		if pr != nil {
+			pr.close()
+		}
+	}()
 	for {
 		b, err := g.c.readFrame(1 << 16)
 		if err != nil {
@@ -408,6 +439,7 @@ func (g *gameSession) reader(viewOnly bool) error {
 		var m struct {
 			Op   string   `json:"op"`
 			T    float64  `json:"t"`
+			N    int      `json:"n"`
 			Wish gameWish `json:"wish"`
 		}
 		if json.Unmarshal(b, &m) != nil {
@@ -424,6 +456,34 @@ func (g *gameSession) reader(viewOnly bool) error {
 				g.src.key()
 			}
 			g.mu.Unlock()
+		case "probe-on": // Messfenster für die Eingabe zeigen
+			if pr != nil || viewOnly {
+				continue
+			}
+			g.mu.Lock()
+			mon := g.wish.Monitor
+			g.mu.Unlock()
+			p, at, err := newProber(mon)
+			if err != nil {
+				g.json(map[string]any{"probeErr": err.Error()})
+				continue
+			}
+			pr = p
+			g.json(map[string]any{"probe": at})
+		case "probe": // klicken; gemeldet wird, wann der Klick hier war und wann das Fenster ihn bekam
+			if pr != nil {
+				got := gameClock()
+				if done, err := pr.hit(); err != nil {
+					g.json(map[string]any{"probeErr": err.Error()})
+				} else {
+					g.json(map[string]any{"hit": m.N, "got": got, "done": done})
+				}
+			}
+		case "probe-off":
+			if pr != nil {
+				pr.close()
+				pr = nil
+			}
 		case "wish":
 			g.mu.Lock()
 			g.wish = m.Wish
@@ -463,6 +523,18 @@ func newCPUGame(w gameWish, why string) (gameSource, error) {
 	if g.i.FPS = w.FPS; g.i.FPS == 0 {
 		g.i.FPS = g.i.Hz
 	}
+	if w.Codecs&(codecRaw|codecRaw12) != 0 {
+		if g.i.Codec = codecRaw; w.Codecs&codecRaw == 0 {
+			g.i.Codec = codecRaw12
+			g.nv = make([]byte, g.i.W*g.i.H*3/2)
+		}
+		if g.i.W*g.i.H*4 > 60<<20 {
+			c.Close()
+			return nil, errors.New("für unkomprimierte Bilder ist die Auflösung zu groß")
+		}
+		g.i.Name, g.i.HW, g.i.Why = "unkomprimiert", true, ""
+		return g, nil
+	}
 	kbit := w.Kbit
 	if kbit == 0 {
 		kbit = gameRate(g.i.W, g.i.H, g.i.FPS, w.Quality)
@@ -481,14 +553,27 @@ func newCPUGame(w gameWish, why string) (gameSource, error) {
 	return g, nil
 }
 
-func (g *cpuGame) info() gameInfo   { return g.i }
-func (g *cpuGame) key()             { g.want.Store(true) }
-func (g *cpuGame) setRate(kbit int) { g.enc.SetRate(kbit) }
-func (g *cpuGame) composed() int    { return int(g.comp.Swap(0)) }
-func (g *cpuGame) close()           { g.enc.Close(); g.cap.Close() }
+func (g *cpuGame) info() gameInfo { return g.i }
+func (g *cpuGame) key()           { g.want.Store(true) }
+func (g *cpuGame) setRate(kbit int) {
+	if g.enc != nil {
+		g.enc.SetRate(kbit)
+	}
+}
+func (g *cpuGame) composed() int { return int(g.comp.Swap(0)) }
+func (g *cpuGame) close() {
+	if g.enc != nil {
+		g.enc.Close()
+	}
+	g.cap.Close()
+}
 
 func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)) error {
 	step := time.Second / time.Duration(g.i.FPS)
+	raw, last, full := g.enc == nil, time.Time{}, step
+	if raw {
+		step /= 3 // öfter nachsehen, statt bis zu ein ganzes Bild zu verlieren; gesendet wird trotzdem höchstens mit der Bildrate
+	}
 	next := time.Now()
 	first, still, misses := true, 0, 0
 	var prev []byte
@@ -504,7 +589,7 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 		if next = next.Add(step); time.Since(next) > 50*time.Millisecond {
 			next = time.Now()
 		}
-		if !gate() {
+		if raw && time.Since(last) < full*9/10 || !gate() {
 			continue
 		}
 		t0 := time.Now()
@@ -515,9 +600,12 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 		if w != g.sw || h != g.sh {
 			return errGameSize
 		}
+		if g.i.Codec == codecRaw {
+			opaque(pix)
+		}
 		same := prev != nil && bytes.Equal(prev, pix)
 		if same {
-			if still++; still > 8 && !g.want.Load() {
+			if still++; (raw || still > 8) && !g.want.Load() {
 				continue
 			}
 		} else {
@@ -526,6 +614,20 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 			prev = append(prev[:0], pix...)
 		}
 		t1 := time.Now()
+		if raw {
+			if w != g.i.W || h != g.i.H {
+				g.pix = shrink(g.pix, pix, w, h, g.i.W, g.i.H)
+				pix, w = g.pix, g.i.W
+			}
+			if g.i.Codec == codecRaw12 {
+				toNV12(g.nv, pix, w, g.i.W, g.i.H)
+				pix = g.nv
+			}
+			g.want.Store(false)
+			first, last = false, t0
+			out(gamePacket{data: pix, key: true, still: same, at: gameMs(t0.Sub(gameStart)), wait: float32(gameMs(t1.Sub(t0))), conv: float32(gameMs(time.Since(t1)))})
+			continue
+		}
 		if w != g.i.W || h != g.i.H {
 			g.pix = shrink(g.pix, pix, w, h, g.i.W, g.i.H)
 			toNV12(g.nv, g.pix, g.i.W, g.i.W, g.i.H)
@@ -601,6 +703,80 @@ type benchCase struct {
 	FPS   float64 `json:"fps"`
 	Ms    float64 `json:"ms"`
 	Err   string  `json:"err,omitempty"`
+	CPU   bool    `json:"cpu"`
+	Full  bool    `json:"full"`  // volle Auflösung
+	Kbit  int     `json:"kbit"`  // 0 = automatisch
+	Bytes int     `json:"bytes"` // je Bild
+}
+
+// rawMbit: so viel braucht ein unkomprimiertes Bild samt Verschlüsselung
+func rawMbit(codec byte, w, h, fps int) int {
+	n := float64(w*h) * 4
+	if codec == codecRaw12 {
+		n = float64(w*h) * 1.5
+	}
+	return int(n * 8 * float64(fps) * 1.03 / 1e6)
+}
+
+// benchRaw schickt eine Sekunde lang unkomprimierte Bilder; die App zeichnet und bestätigt jedes.
+func (g *gameSession) benchRaw(codec byte, w, h int, full bool) error {
+	pix, nv := benchPicture(w, h+256), []byte(nil)
+	if codec == codecRaw12 {
+		nv = make([]byte, w*h*3/2)
+	}
+	buf := make([]byte, w*h*4)
+	g.json(map[string]any{"raw": benchCase{Codec: codec, Name: "unkomprimiert", W: w, H: h, HW: true, CPU: true, Full: full}})
+	var ack struct{}
+	open, n, conv := 0, 0, time.Duration(0)
+	for t := time.Now(); time.Since(t) < time.Second || open > 0; {
+		if open < 2 && time.Since(t) < time.Second {
+			s := time.Now()
+			d := buf
+			copy(d, pix[(n*8%256)*w*4:]) // wie das Abholen von der Grafikkarte
+			if nv != nil {
+				toNV12(nv, d, w, w, h)
+				d = nv
+			}
+			conv += time.Since(s)
+			g.emit(gameInfo{Codec: codec, W: w, H: h}, gamePacket{data: d, key: true, at: gameMs(s.Sub(gameStart)), conv: float32(gameMs(time.Since(s)))}, n == 0)
+			n, open = n+1, open+1
+			continue
+		}
+		if err := g.c.readJSON(&ack, 1<<16); err != nil {
+			return err
+		}
+		open--
+	}
+	g.json(map[string]any{"rawEnd": n, "ms": gameMs(conv) / float64(max(1, n))})
+	return g.c.readJSON(&ack, 1<<16)
+}
+
+// opaque setzt das ungenutzte vierte Byte auf 255: Mit 0 stellt Chromium die Farben falsch dar. Meist ist
+// es schon gesetzt, dann bleibt es bei der Stichprobe.
+func opaque(p []byte) {
+	ok := true
+	for i := 3; i < len(p); i += 4099 * 4 {
+		ok = ok && p[i] == 255
+	}
+	if ok {
+		return
+	}
+	for i := 3; i < len(p); i += 4 {
+		p[i] = 255
+	}
+}
+
+// prober misst den Weg einer Eingabe: ein kleines Fenster, das bei jedem Klick zwischen Schwarz und Weiß wechselt
+type prober interface {
+	hit() (float64, error) // klickt und liefert, wann das Fenster den Klick bekommen hat
+	close()
+}
+type probeAt struct {
+	X int `json:"x"` // auf dem Monitor
+	Y int `json:"y"`
+	S int `json:"s"`
+	W int `json:"w"` // Größe des Monitors
+	H int `json:"h"`
 }
 
 func serveBench(c *frameConn) error {
@@ -625,29 +801,78 @@ func serveBench(c *frameConn) error {
 		}
 		n += len(junk)
 	}
-	g.json(map[string]any{"net": n, "ms": gameMs(time.Since(t0)), "crypt": cryptSpeed()})
+	mbit := float64(n) * 8 / 1000 / gameMs(time.Since(t0))
+	g.json(map[string]any{"net": n, "ms": gameMs(time.Since(t0)), "crypt": cryptSpeed(), "link": linkMbit(c.Conn)})
 	var ack struct{}
 	if err := c.readJSON(&ack, 1<<16); err != nil { // App hat alles bekommen
 		return err
+	}
+	sw, sh := monitorSize(w.Monitor)
+	heights := []int{0}
+	for _, h := range []int{1440, 1080, 720} {
+		if h < sh {
+			heights = append(heights, h)
+		}
+	}
+	try := func(q gameWish, cpu bool) (bool, error) {
+		r := benchEncoder(q, cpu)
+		r.CPU, r.Kbit, r.Full = !r.GPU, q.Kbit, q.Height == 0
+		clip, size := r.clip, 0
+		for i, p := range clip { // sehr hohe Datenraten: nicht hunderte MB verschicken
+			if size += len(p.data); size > 64<<20 && i > 10 {
+				clip = clip[:i]
+				break
+			}
+		}
+		if len(clip) > 0 {
+			r.Bytes = size / len(clip)
+		}
+		g.json(map[string]any{"enc": r.benchCase, "frames": len(clip)})
+		for i, p := range clip {
+			g.emit(gameInfo{Codec: q.Codecs, W: r.W, H: r.H}, p, i == 0)
+		}
+		return r.GPU, c.readJSON(&ack, 1<<16)
 	}
 	for _, codec := range []byte{codecHEVC, codecH264} {
 		if w.Codecs&codec == 0 {
 			continue
 		}
-		for _, height := range []int{0, 1080} {
+		gpu := false
+		for _, height := range heights {
 			q := w
-			q.Codecs, q.Height = codec, height
-			r := benchEncoder(q)
-			if height == 1080 && r.H != 1080 {
-				continue // Monitor ist nicht größer
-			}
-			clip := r.clip
-			g.json(map[string]any{"enc": r.benchCase, "frames": len(clip)})
-			for i, p := range clip {
-				g.emit(gameInfo{Codec: codec, W: r.W, H: r.H}, p, i == 0)
-			}
-			if err := c.readJSON(&ack, 1<<16); err != nil {
+			q.Codecs, q.Height, q.Kbit = codec, height, 0
+			ok, err := try(q, false)
+			if err != nil {
 				return err
+			}
+			gpu = gpu || ok
+		}
+		if !gpu {
+			continue
+		}
+		q := w
+		for _, kbit := range []int{300000, 600000, 1000000, 2000000} { // höhere Datenraten, falls die Leitung sie trägt
+			if q.Codecs, q.Height, q.Kbit = codec, 0, kbit; float64(kbit) < mbit*700 {
+				if _, err := try(q, false); err != nil {
+					return err
+				}
+			}
+		}
+		q.Kbit = 0
+		if _, err := try(q, true); err != nil { // zum Vergleich über den Prozessor
+			return err
+		}
+	}
+	if w.Codecs&codecRaw != 0 {
+		for _, codec := range []byte{codecRaw, codecRaw12} {
+			for _, height := range heights {
+				rw, rh := gameSize(sw, sh, height)
+				if rw*rh*4 > 60<<20 {
+					continue
+				}
+				if err := g.benchRaw(codec, rw, rh, height == 0); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -679,7 +904,11 @@ func benchCPU(w gameWish) (r benchResult) {
 	sw, sh := monitorSize(w.Monitor)
 	r.Codec = w.Codecs
 	r.W, r.H = gameSize(sw, sh, w.Height)
-	e, err := newVideoEncoder(r.W, r.H, 60, gameRate(r.W, r.H, 60, w.Quality), w.Codecs)
+	kbit := w.Kbit
+	if kbit == 0 {
+		kbit = gameRate(r.W, r.H, 60, w.Quality)
+	}
+	e, err := newVideoEncoder(r.W, r.H, 60, kbit, w.Codecs)
 	if err != nil {
 		r.Err = err.Error()
 		return

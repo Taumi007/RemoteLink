@@ -1,4 +1,5 @@
 'use strict';
+const { linkSpeed } = require('./linkspeed');
 const { clipboard, dialog } = require('electron'); const { randomUUID } = require('crypto');
 const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow'); const { newer } = require('./updater');
 
@@ -45,6 +46,8 @@ class Session {
   // Controller-Treiber am anderen PC einrichten lassen
   async padInstall() { const r = await this.order({ op: 'pad-driver' }); if (!r.ok) throw new Error(r.text); }
   // Virtueller Monitor am anderen PC. Gewünscht bleibt er auch nach einer kurzen Unterbrechung.
+  // Netzwerkkarten beider Seiten, für die Warnung bei sehr hohen Datenraten
+  async links() { const c = this.ctl; if (!this.own || !c) return { here: 0, there: 0, raw: false }; if (!c.speed) c.speed = linkSpeed(c.sock.localAddress).catch(() => 0); return { here: await c.speed, there: c.info.link || 0, raw: !!c.info.raw }; }
   async vmonInstall() { const r = await this.order({ op: 'vmon-driver' }); if (!r.ok) throw new Error(r.text); this.ctl.info.vmon = 'off'; this.vmonState(false); }
   async vmonSet(on, size) { this.vmon = on ? { ...size, auto: false } : 'off'; const r = await this.order({ op: 'vmon', on, ...size }, 45000); if (r.text) { this.vmon = null; throw new Error(r.text); } }
   vmonState(on) { this.emit('vmon', this.vmonNow = { kind: this.ctl?.info.vmon || '', on, none: !!this.ctl?.info.noMonitor }); }

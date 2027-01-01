@@ -47,7 +47,7 @@ func TestWindowsGame(t *testing.T) {
 	if n < 2 || keys < 2 {
 		t.Error("zu wenig Bilder")
 	}
-	r := benchEncoder(gameWish{Codecs: codecH264, Height: 720})
+	r := benchEncoder(gameWish{Codecs: codecH264, Height: 720}, false)
 	t.Logf("Analyse %+v, %d Bilder", r.benchCase, len(r.clip))
 	if r.Err != "" || r.FPS < 5 {
 		t.Error("Analyse")

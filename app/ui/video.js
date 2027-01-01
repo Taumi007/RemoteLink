@@ -2,7 +2,7 @@
 // Zeichenwarteschlange der VNC-Bibliothek ein, damit Kacheln und Video in der richtigen Reihenfolge landen.
 import { inOrder } from './sps.js';
 export const ENC = 0x524c5631; export const H264 = 1; export const HEVC = 2;
-const COLOR = { primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'bt709', fullRange: false };
+export const COLOR = { primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'bt709', fullRange: false };
 const hex = (n) => n.toString(16).padStart(2, '0');
 
 // H.265 nur, wenn dieses Gerät es in Hardware dekodiert; H.264 kann auch die Software
