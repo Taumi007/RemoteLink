@@ -25,7 +25,7 @@ class Duo {
   // Wer gefragt wird, entscheidet selbst, was bei ihm aufgenommen wird
   async accept(what, display) { if (this.st !== 'asked') return; this.plan.b = Object.fromEntries(WHAT.map((k) => [k, this.plan.b[k] && !!(what && what[k])])); this.display = str(display, 40); this.say({ k: 'yes', b: this.plan.b }); await this.prepare(); }
   async prepare() {
-    this.set('prep'); this.late(40000, 'Die andere Seite wurde nicht rechtzeitig bereit.'); const rid = this.rid;
+    this.set('prep'); this.late(50000, 'Die andere Seite wurde nicht rechtzeitig bereit.'); const rid = this.rid;
     if (any(this.own())) { try { await record.prepare({ ...this.own(), fps: this.plan.fps, height: this.plan.height, display: this.display }); } catch (e) { if (this.rid === rid && this.st === 'prep') this.cancel(e.message); return; } if (this.rid !== rid || this.st !== 'prep') { if (this.rid !== rid || !this.busy) await record.stop(); return; } }
     this.ready = true; this.say({ k: 'ready' }); this.go();
   }

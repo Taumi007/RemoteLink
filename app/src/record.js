@@ -27,7 +27,7 @@ async function prepare(opts) {
   const t = new Date(); const z = (n) => String(n).padStart(2, '0'); const base = safeName(`${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())} ${z(t.getHours())}-${z(t.getMinutes())}-${z(t.getSeconds())} ${os.hostname()}`);
   const c = { opts, base, files: {}, tracks: new Map(), notes: [], info: {}, state: 'vorbereiten', q: Promise.resolve() }; cur = c; c.ready = new Promise((a, b) => { c.ok = a; c.bad = b; }); c.done = new Promise((a) => { c.end = a; }); c.ready.catch(() => {});
   c.win = new BrowserWindow({ show: false, skipTaskbar: true, width: 300, height: 200, webPreferences: { preload: path.join(__dirname, 'capture-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, session: ownSession() } });
-  if (!app.isPackaged) c.win.webContents.on('console-message', (e) => console.log('[Mitschnitt]', e.message)); c.win.webContents.on('render-process-gone', () => broken(c, 'Die Aufnahme ist abgestürzt.')); const slow = setTimeout(() => broken(c, 'Die Aufnahme kommt nicht in Gang.'), 25000); c.win.loadURL('app://ui/recorder.html');
+  if (!app.isPackaged) c.win.webContents.on('console-message', (e) => console.log('[Mitschnitt]', e.message)); c.win.webContents.on('render-process-gone', () => broken(c, 'Die Aufnahme ist abgestürzt.')); const slow = setTimeout(() => broken(c, `Die Aufnahme kommt nicht in Gang${c.step ? ` (${c.step})` : ''}.`), 45000); c.win.loadURL('app://ui/recorder.html');
   try { await c.ready; } finally { clearTimeout(slow); } return { notes: c.notes, info: c.info };
 }
 function begin(at) { const c = cur; if (!c || c.state !== 'vorbereiten') throw new Error('Die Aufnahme ist nicht bereit.'); c.state = 'läuft'; c.since = at; c.win.webContents.send('capture-cmd', { at }); c.awake = powerSaveBlocker.start('prevent-display-sleep'); c.check = setInterval(async () => { if (await free() < MIN_FREE) { c.notes.push('Die Aufnahme endete, weil das Laufwerk fast voll ist.'); stop(); } }, 10000); badge(true); o.changed(status()); }
@@ -48,7 +48,7 @@ ipcMain.handle('record-ready', (e) => mine(e) && { ...cur.opts, tone: !app.isPac
 ipcMain.on('record-data', (e, type, id, data, n, key) => {
   if (!mine(e)) return; const c = cur; const b = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
   if (type === 'info') {
-    const m = JSON.parse(b.toString()); if (m.error) broken(c, m.error); if (m.note) c.notes.push(m.note); if (m.video) c.info[m.video.name] = m.video; if (m.ready) c.ok(); if (m.lost && c.state === 'läuft') { c.notes.push('Der Bildschirm war plötzlich weg, darum endete die Aufnahme.'); stop(); } if (m.done) { c.skipped = m.skipped; c.peak = m.peak; finish(c); } return;
+    const m = JSON.parse(b.toString()); if (m.error) broken(c, m.error); if (m.step) c.step = m.step; if (m.note) c.notes.push(m.note); if (m.video) c.info[m.video.name] = m.video; if (m.ready) c.ok(); if (m.lost && c.state === 'läuft') { c.notes.push('Der Bildschirm war plötzlich weg, darum endete die Aufnahme.'); stop(); } if (m.done) { c.skipped = m.skipped; c.peak = m.peak; finish(c); } return;
   }
   // In der Reihenfolge des Eintreffens schreiben; die Datei entsteht mit der ersten Spur
   c.q = c.q.then(async () => {
