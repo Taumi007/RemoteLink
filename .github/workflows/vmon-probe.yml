@@ -1,0 +1,20 @@
+name: Virtueller Monitor, Probe
+on: { push: { branches: ['test/vmon'] } }
+permissions: { contents: read }
+jobs:
+  probe:
+    strategy: { fail-fast: false, matrix: { include: [ { os: windows-latest, a: x64 }, { os: windows-11-arm, a: ARM64 } ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $r = gh api repos/VirtualDrivers/Virtual-Display-Driver/releases?per_page=4 | ConvertFrom-Json
+          foreach ($x in $r) { "$($x.tag_name) $($x.published_at) pre=$($x.prerelease)"; foreach ($f in $x.assets) { "   $($f.name) $($f.size) $($f.digest)" } }
+          $f = ($r | ? { -not $_.prerelease } | % { $_.assets } | ? { $_.name -match 'VirtualDisplayDriver.*${{ matrix.a }}.*\.zip$' } | select -first 1)
+          "nehme $($f.browser_download_url)"
+          Invoke-WebRequest $f.browser_download_url -OutFile d.zip; (Get-FileHash d.zip).Hash.ToLower(); Expand-Archive d.zip d; Get-ChildItem d -Recurse -File | % { "$($_.FullName.Substring((Get-Location).Path.Length)) $($_.Length)" }
+          Get-ChildItem d -Recurse -Include *.cat,*.dll | % { $s = Get-AuthenticodeSignature $_; "$($_.Name): $($s.Status) | $($s.SignerCertificate.Subject) | Aussteller $($s.SignerCertificate.Issuer) | bis $($s.SignerCertificate.NotAfter) | Zeit $($s.TimeStamperCertificate.Subject)" }
+          $inf = (Get-ChildItem d -Recurse -Filter *.inf | select -first 1).FullName; Get-Content $inf | ? { $_ -and $_ -notmatch '^\s*;' }
+          "--- pnputil"; pnputil /add-driver $inf /install; "Ende $LASTEXITCODE"
