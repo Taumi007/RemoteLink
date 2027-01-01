@@ -59,7 +59,7 @@ async function install() {
 function restart() {
   if (state.state !== 'ready') return; if (!mac) { updater().quitAndInstall(true, true); return; }
   try { M.swap(process.execPath); } catch (e) { logErr(e); set({ state: 'available', version: state.version, error: 'macOS hat das Austauschen verhindert. Bitte die neue Version von Hand in „Programme“ ziehen.' }); shell.openExternal(PAGE()); return; }
-  M.reopen(process.execPath); app.quit(); setTimeout(() => app.exit(0), 5000);
+  if (!process.env.REMOTELINK_PROBE) M.reopen(process.execPath); app.quit(); setTimeout(() => app.exit(0), 5000);
 }
 // Vollautomatisch: laden, dann einbauen, sobald niemand RemoteLink benutzt
 let waiting = null;
