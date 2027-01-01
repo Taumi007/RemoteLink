@@ -1,0 +1,6 @@
+const { spawn, execFileSync } = require('child_process'); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const rec = async (...a) => { const p = spawn('../ton.exe', ['spielton', ...a.map(String)]); let peak = 0; let n = 0; let err = ''; p.stderr.on('data', (d) => { err += d; }); p.stdout.on('data', (d) => { n += d.length; for (let i = 0; i + 1 < d.length; i += 2) peak = Math.max(peak, Math.abs(d.readInt16LE(i)) / 32768); }); await wait(2500); p.stdin.end(); await wait(500); return `Pegel ${peak.toFixed(4)}, ${(n / 192000).toFixed(2)} s ${err}`; };
+(async () => {
+  console.log('zuerst still, alles:', await rec(4)); const list = () => execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process -Filter \"name='powershell.exe'\" | % { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"], { encoding: 'utf8' });
+  const p = spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'test/win-ton.ps1']); let e = ''; p.stderr.on('data', (d) => { e += d; }); for (const t of [4, 8, 14, 20]) { await wait(4000); console.log(`zuerst nach ~${t} s: alles`, await rec(4), '| nur', await rec(p.pid, 'nur'), '| ohne', await rec(p.pid), '| ohne mich selbst', await rec(1 << 22)); } console.log('zuerst', list(), e); process.exit(0);
+})();
