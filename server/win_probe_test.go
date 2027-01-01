@@ -9,6 +9,7 @@ import (
 )
 
 func TestWindowsProbe(t *testing.T) {
+	defer gameBoost()()
 	pSetDpiCtx.Call(^uintptr(3))
 	p, at, err := newProber("")
 	if err != nil {
@@ -28,8 +29,14 @@ func TestWindowsProbe(t *testing.T) {
 		return pix[((at.Y+at.S/4)*w+at.X+at.S/4)*4] < 128
 	}
 	time.Sleep(300 * time.Millisecond)
+	if c := windowAt(at.X+48, at.Y+48); c == "Windows.UI.Core.CoreWindow" { // Ersteinrichtung von Windows 11 auf dem Testrechner
+		if _, err := p.hit(); err == nil {
+			t.Error("verdeckt und trotzdem getroffen")
+		}
+		t.Skipf("davor liegt %q", c)
+	}
 	if !dark() {
-		t.Error("am Anfang nicht schwarz")
+		t.Errorf("am Anfang nicht schwarz, davor %q", windowAt(at.X+48, at.Y+48))
 	}
 	for i := 0; i < 6; i++ {
 		t0 := gameClock()

@@ -7,6 +7,7 @@ package main
 
 import (
 	"errors"
+	"log"
 	"net"
 	"runtime"
 	"sync"
@@ -21,6 +22,8 @@ var (
 	pSetCursorPos = user32.NewProc("SetCursorPos")
 	pFillRect     = user32.NewProc("FillRect")
 	pUpdateWindow = user32.NewProc("UpdateWindow")
+	pFromPoint    = user32.NewProc("WindowFromPoint")
+	pClassName    = user32.NewProc("GetClassNameW")
 	probeClass    = windows.StringToUTF16Ptr("RemoteLinkMessung")
 	probeMu       sync.Mutex // nur eine Messung zugleich
 	probeReg      bool
@@ -60,6 +63,7 @@ var probeProc = windows.NewCallback(func(h, msg, w, l uintptr) uintptr {
 })
 
 type winProbe struct {
+	at   [2]int // Mitte des Messfensters
 	q    chan func()
 	quit chan struct{}
 	done chan struct{}
@@ -75,7 +79,7 @@ func newProber(mon string) (prober, probeAt, error) {
 	}
 	m := pickArea(ms, mon)
 	at := probeAt{40, 40, 96, m.W, m.H}
-	p := &winProbe{make(chan func()), make(chan struct{}), make(chan struct{})}
+	p := &winProbe{[2]int{m.X + at.X + at.S/2, m.Y + at.Y + at.S/2}, make(chan func()), make(chan struct{}), make(chan struct{})}
 	ready := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread() // Thread wird am Ende verworfen
@@ -150,10 +154,19 @@ func (p *winProbe) hit() (float64, error) {
 	case at := <-probeHits:
 		return at, nil
 	case <-time.After(700 * time.Millisecond):
+		log.Printf("Messung: Klick nicht angekommen, davor liegt %q", windowAt(p.at[0], p.at[1]))
 		return 0, errors.New("Der Klick kam dort nicht an. Liegt ein Vollbildspiel oder der Sperrbildschirm davor?")
 	}
 }
 func (p *winProbe) close() { close(p.quit); <-p.done }
+
+// windowAt nennt die Art des Fensters an einer Stelle, für das Protokoll
+func windowAt(x, y int) string {
+	h, _, _ := pFromPoint.Call(uintptr(uint64(uint32(x)) | uint64(uint32(y))<<32))
+	var b [128]uint16
+	pClassName.Call(h, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+	return windows.UTF16ToString(b[:])
+}
 
 // linkMbit ist die Geschwindigkeit der Netzwerkkarte, über die diese Verbindung läuft; 0 = unbekannt.
 func linkMbit(c net.Conn) int {
