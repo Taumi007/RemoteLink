@@ -116,6 +116,18 @@ Der Knopf **Gemeinsam** (Windows-Server ab 1.15) ist auch da, wenn du nur zusieh
 - **Sprechen**: Auf der anderen Seite muss jemand annehmen, vorher ist kein Mikrofon offen. Der Ton läuft verschlüsselt direkt zwischen den beiden Geräten. Hörst du zugleich den Ton des PCs mit, wird er leiser, während du sprichst; sonst kämst du als Echo zurück. Ohne Mikrofon kannst du zuhören.
 - **Mit der Maus zeigen** und **Auf dem Bildschirm zeichnen**: erscheint dort über allen Fenstern, ohne die Maus zu bewegen. Striche verblassen nach sechs Sekunden, mit „Stehen lassen“ bleiben sie. Esc beendet. Über Spielen im exklusiven Vollbild ist nichts zu sehen, im randlosen Fenster schon.
 
+- **Kamera** (ab 1.16): im laufenden Gespräch einschalten. Jede Seite entscheidet für sich, ob sie ihre Webcam zeigt.
+
+### Gemeinsam aufnehmen
+Ab 1.16 auf beiden Seiten: „Gemeinsam“ → **Gemeinsam aufnehmen**, am gesteuerten PC **Aufnehmen** im Sitzungsfenster. Die andere Seite muss zustimmen und kann dabei einzelne Dinge abwählen.
+- **Jedes Gerät nimmt sich selbst auf**, in voller Qualität und unabhängig von der Leitung. Beide beginnen gleichzeitig. Bei Spielen mit geteiltem Bild reicht ein Bildschirm, das Mikrofon der anderen Seite kommt trotzdem mit.
+- **Dateien**: je Gerät eine MOV-Datei mit Bild, Spielton und Mikrofon auf getrennten Spuren, die Webcam als eigene Datei. Die Dateien beginnen alle beim gleichen Zeitpunkt, im Schnittprogramm also einfach an den Anfang legen. Sie liegen im Ordner „Videos“ → „RemoteLink“.
+- **Danach** bringt RemoteLink auf Wunsch alles auf eines der Geräte. Lass die Sitzung so lange offen. Die eigene Aufnahme bleibt immer auch auf dem Gerät, auf dem sie entstand.
+- **Stimmen aus RemoteLink** sind nicht im Spielton (Windows). Andere Sprachprogramme wie Discord schon.
+- **Hinweis am Monitor**: Uhr und Beenden-Knopf stehen oben rechts und sind in der Aufnahme nicht zu sehen (Windows ab 10 Version 2004, macOS bis 14). Auf neueren Macs erscheint deshalb kein Hinweis, beenden geht dort über die Sitzung oder das Symbol in der Menüleiste.
+- **Platz**: rund 22 GB je Stunde bei 1080p und 60 Bildern. Unter 3 GB freiem Platz endet die Aufnahme von selbst.
+- Bricht die Verbindung ab, nehmen beide weiter auf, höchstens zehn Minuten lang. Stürzt ein PC ab, stellt RemoteLink die Datei beim nächsten Start fertig.
+
 ### Anderen PC neu starten
 „Optionen“ → **PC neu starten**. RemoteLink verbindet sich danach von selbst wieder, auch bei einer Sitzung ohne Passwort. **Im abgesicherten Modus** startet der PC einmal abgesichert mit Netzwerk, der Start danach ist wieder normal. Ist BitLocker aktiv, lehnt RemoteLink das ab, weil Windows sonst nach dem Wiederherstellungsschlüssel fragen könnte und niemand mehr von außen hineinkäme. Über WLAN oder ein VPN-Programm auf diesem PC ist er abgesichert vielleicht nicht erreichbar; dann hilft ein Neustart vor Ort.
 
