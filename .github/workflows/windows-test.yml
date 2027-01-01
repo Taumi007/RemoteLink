@@ -2,21 +2,20 @@ name: Windows-Test
 on: { push: { branches: ['test/**'] } }
 permissions: { contents: read }
 jobs:
-  ton:
-    strategy: { fail-fast: false, matrix: { os: [windows-latest, windows-11-arm] } }
-    runs-on: ${{ matrix.os }}
+  macton:
+    runs-on: macos-latest
     timeout-minutes: 10
     defaults: { run: { working-directory: app, shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - uses: LABSN/sound-ci-helpers@v1
-        continue-on-error: true
-      - uses: actions/setup-go@v5
-        with: { go-version-file: server/go.mod, cache: false }
-      - run: npm ci && node node_modules/electron/install.js && cd ../server && go build -o ../ton.exe .
+      - run: npm ci && node node_modules/electron/install.js
       - run: |
-          date -u +"MESS Start %T"
-          powershell -NoProfile -ExecutionPolicy Bypass -File test/win-ton.ps1 & sleep 12
-          npx electron test/ton-versuch.js
+          export REMOTELINK_BILD_LOG=1
+          node build/macbild.js; export REMOTELINK_BILD="$PWD/mac/bin/remotelink-bild"
+          node -e "const n=48000*60,b=Buffer.alloc(44+n*2);b.write('RIFF');b.writeUInt32LE(36+n*2,4);b.write('WAVEfmt ',8);b.writeUInt32LE(16,16);b.writeUInt16LE(1,20);b.writeUInt16LE(1,22);b.writeUInt32LE(48000,24);b.writeUInt32LE(96000,28);b.writeUInt16LE(2,32);b.writeUInt16LE(16,34);b.write('data',36);b.writeUInt32LE(n*2,40);for(let i=0;i<n;i++)b.writeInt16LE(Math.sin(i*0.0576)*16000,44+i*2);require('fs').writeFileSync('/tmp/ton.wav',b)"; afplay /tmp/ton.wav & sleep 2
+          sed -i '' "s/stdio: \['pipe', 'pipe', 'ignore'\]/stdio: ['pipe', 'pipe', 'inherit']/" src/record.js
+          npx electron test/aufnahme-echt.js ../a || true
+          SICHTBAR=1 npx electron test/aufnahme-echt.js ../b || true
+          for f in ../[ab]/RemoteLink/*.mov ../[ab]/*.mov; do [ -f "$f" ] && swift test/mov.swift "$f"; done
