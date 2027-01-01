@@ -33,7 +33,7 @@ function openWindow(s, monitor) {
   const w = new BrowserWindow({ width: b.width || 1280, height: b.height || 820, minWidth: 560, minHeight: 360, title: s.conn.name || s.conn.host, backgroundColor: bg(), icon, webPreferences });
   winInfo.set(w.webContents.id, { session: s, monitor }); const id = w.webContents.id; w.on('closed', () => winInfo.delete(id));
   w.on('resized', () => { if (!w.isFullScreen() && !w.isMaximized()) { const { width, height } = w.getBounds(); store.patch(s.conn.id, { bounds: { width, height } }); } });
-  s.attach(w); w.webContents.setIgnoreMenuShortcuts(true);
+  s.attach(w); s.screen = () => screenOf([...s.windows].find((x) => !x.isDestroyed()) || w); w.webContents.setIgnoreMenuShortcuts(true);
   w.webContents.on('before-input-event', (e, i) => {
     // Strg+Alt+Enter schaltet das Vollbild um; alles andere geht an das Zielgerät
     if (i.type === 'keyDown' && i.key === 'Enter' && i.alt && (i.control || i.meta)) { e.preventDefault(); w.webContents.send('session', 'toggle-fullscreen'); }
@@ -142,7 +142,7 @@ H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { profiles: { list: P.all(store.settings()), std: P.standard(store.settings()) }, conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
+S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { profiles: { list: P.all(store.settings()), std: P.standard(store.settings()) }, conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, vmon: s.vmonNow, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
 S('trust-key', ({ session: s }) => { s.trust = true; }); S('plain-vnc', ({ session: s }) => { s.plain = true; }); S('new-password', ({ session: s }, pw) => s.changePassword(pw)); S('copy-text', (_, t) => clipboard.writeText(String(t))); S('password-later', ({ session: s }) => { const t = Date.now() + 7 * 864e5; s.conn.pwLater = t; store.patch(s.conn.id, { pwLater: t }); });
 S('pc-swap', (_, on) => { store.setSettings({ pcSwap: !!on }); });
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
@@ -162,7 +162,16 @@ handle('profile-put', anyWin, (_, p) => { const l = [...P.all(store.settings())]
 handle('profile-del', anyWin, (_, id) => putProfiles(P.all(store.settings()).filter((x) => x.id !== id))); handle('profile-std', anyWin, (_, id) => { store.setSettings({ profile: String(id) }); sendProfiles(); }); H('profiles-reset', () => { store.setSettings({ profiles: null, profile: '' }); sendProfiles(); });
 S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'sound']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('profile' in p) q.profile = String(p.profile || '').slice(0, 40); if ('tune' in p) q.tune = p.tune ? P.clean(p.tune, true) : null; if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); if ('profile' in q && home) home.webContents.send('home', 'refresh'); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
-S('fit', ({ session: s, win }, monitor) => { const d = require('electron').screen.getDisplayMatching(win.getBounds()); const t = process.env.REMOTELINK_TEST_SCREEN && !app.isPackaged ? process.env.REMOTELINK_TEST_SCREEN.split('x').map(Number) : null; s.fit(win, monitor, t || [Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor)]); });
+const screenOf = (win) => { const d = require('electron').screen.getDisplayMatching(win.getBounds()); const t = process.env.REMOTELINK_TEST_SCREEN && !app.isPackaged ? process.env.REMOTELINK_TEST_SCREEN.split('x').map(Number) : [Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor)]; return { w: t[0], h: t[1], hz: Math.round(d.displayFrequency) || 60 }; };
+S('fit', ({ session: s, win }, monitor) => { const d = screenOf(win); s.fit(win, monitor, [d.w, d.h]); });
+S('vmon', async ({ session: s, win }, on) => {
+  const k = s.ctl?.info.vmon; if (!k) return false;
+  if (on && k === 'none') {
+    const r = await dialog.showMessageBox(win, { type: 'question', message: 'Virtuellen Monitor am anderen PC einrichten?', detail: 'Damit der andere PC auch ohne eingeschalteten Monitor ein volles Bild hat, braucht Windows einen Treiber. Das ist der freie „Virtual Display Driver“ 26.12.3.\n\nEr ist gültig unterschrieben, aber nicht von Microsoft selbst. Windows würde deshalb nachfragen, ob du dem Hersteller vertraust; mit „Einrichten“ beantwortest du das hier. RemoteLink trägt den Hersteller nur für die Installation ein und nimmt ihn danach wieder heraus.\n\nDer andere PC lädt den Treiber direkt von GitHub und prüft ihn. Der virtuelle Monitor ist nur an, solange du verbunden bist. Entfernt wird der Treiber zusammen mit dem RemoteLink-Server.', buttons: ['Einrichten', 'Abbrechen'], defaultId: 0, cancelId: 1, noLink: true });
+    if (r.response !== 0) return false; s.emit('notice', 'Der virtuelle Monitor wird eingerichtet, das kann eine Minute dauern.'); await s.vmonInstall();
+  }
+  await s.vmonSet(!!on, screenOf(win)); return true;
+});
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
 S('privacy', async ({ session: s, win }, on) => {
   if (!s.ctl) return; if (on && !store.settings().privacyKnown) {

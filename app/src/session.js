@@ -37,11 +37,18 @@ class Session {
     })().catch(() => false).finally(() => { this.moving = null; });
     return this.moving;
   }
-  // Controller-Treiber am anderen PC einrichten lassen
-  async padInstall() {
+  // Auftrag an den anderen PC, der mit einem gleichnamigen Ereignis antwortet
+  async order(msg, ms = 300000) {
     const c = this.ctl; if (!c || c.sock.destroyed) throw new Error('Die Verbindung ist gerade unterbrochen.');
-    const r = await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('Der andere PC hat nicht rechtzeitig geantwortet.')), 300000); c.once('pad-driver', (m) => { clearTimeout(t); res(m); }); c.once('close', () => { clearTimeout(t); rej(new Error('Die Verbindung ist abgerissen.')); }); c.send({ op: 'pad-driver' }); }); if (!r.ok) throw new Error(r.text);
+    return new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('Der andere PC hat nicht rechtzeitig geantwortet.')), ms); c.once(msg.op, (m) => { clearTimeout(t); res(m); }); c.once('close', () => { clearTimeout(t); rej(new Error('Die Verbindung ist abgerissen.')); }); c.send(msg); });
   }
+  // Controller-Treiber am anderen PC einrichten lassen
+  async padInstall() { const r = await this.order({ op: 'pad-driver' }); if (!r.ok) throw new Error(r.text); }
+  // Virtueller Monitor am anderen PC. Gewünscht bleibt er auch nach einer kurzen Unterbrechung.
+  async vmonInstall() { const r = await this.order({ op: 'vmon-driver' }); if (!r.ok) throw new Error(r.text); this.ctl.info.vmon = 'off'; this.vmonState(false); }
+  async vmonSet(on, size) { this.vmon = on ? { ...size, auto: false } : 'off'; const r = await this.order({ op: 'vmon', on, ...size }, 45000); if (r.text) { this.vmon = null; throw new Error(r.text); } }
+  vmonState(on) { this.emit('vmon', this.vmonNow = { kind: this.ctl?.info.vmon || '', on, none: !!this.ctl?.info.noMonitor }); }
+  vmonStart(c) { const k = c.info.vmon; if (!k) return; this.vmonState(false); if (k === 'none' || k === 'other' || this.vmon === 'off' || !this.screen) return; c.send({ op: 'vmon', on: true, auto: true, ...this.screen(), ...(this.vmon || {}) }); }
   adopt(pw) { this.password = pw; this.next = ''; if (store.get(this.conn.id)) store.put({ id: this.conn.id, password: pw }); }
   // Passwort des anderen PCs ändern. Vorher merken, falls die Verbindung mitten drin abreißt.
   async changePassword(pw) {
@@ -72,7 +79,7 @@ class Session {
       this.info = c.info; this.setMonitors(c.monitors);
       if (c.info.mini && !c.info.viewOnly && newer(require('electron').app.getVersion(), c.info.version)) c.send({ op: 'update' }); // Mini-Server zieht nach dem Trennen nach
       this.input = c.info.input || 0; const priv = (on) => { if (this.ctl === c) this.emit('privacy', this.privacy = { can: !!c.info.privacy, on, input: this.input, display: !!c.info.display }); }; this.emit('setpw', { can: !!c.info.setpw, store: store.canEncrypt(), weak: !!c.info.setpw && [...(this.password || '')].length < 14 && !((this.conn.pwLater || 0) > Date.now()) }); priv(false); c.on('privacy', priv); c.on('close', () => priv(false));
-      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); c.on('display', (m) => this.emit('display', m)); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
+      c.on('monitors', (m) => this.setMonitors(m)); c.on('clipboard', (t) => this.remoteClip(t)); c.on('notice', (t) => this.emit('notice', t)); c.on('display', (m) => this.emit('display', m)); c.on('vmon', (m) => { if (this.ctl !== c) return; if (m.text) this.emit('notice', m.text); this.vmonState(!!m.on); }); this.vmonStart(c); for (const f of this.fits.values()) c.send({ op: 'display', ...f });
       this.pushClip();
     } else if (this.conn.ssh) {
       if (this.ssh && !this.ssh.closed) return;
