@@ -413,6 +413,7 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 	}
 	first, still, misses, frames := true, 0, 0, 0
 	next := time.Now()
+	empty := 0 // vergebliche Versuche, das allererste Bild zu bekommen
 	for {
 		select {
 		case <-stop:
@@ -438,7 +439,14 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 		}
 		if !got {
 			// Nichts Neues. Das letzte Bild ein paarmal nachschieben, damit es scharf wird.
-			if !g.dirty || still >= 4 && !g.want.Load() {
+			if !g.dirty {
+				// Ist der Monitor aus oder abgesteckt, meldet Windows oft gar kein Bild. BitBlt bekommt trotzdem eines.
+				if empty++; empty > 20 {
+					return errors.New("Aufnahme über die Grafikkarte liefert kein Bild (Monitor aus?)")
+				}
+				continue
+			}
+			if still >= 4 && !g.want.Load() {
 				continue
 			}
 			still++
