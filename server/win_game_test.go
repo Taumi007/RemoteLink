@@ -1,0 +1,114 @@
+//go:build windows && !mini
+
+package main
+
+import (
+	"os"
+	"sync/atomic"
+	"testing"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+func TestWindowsGame(t *testing.T) {
+	defer gameBoost()()
+	w, h := monitorSize("")
+	t.Logf("Monitor %dx%d, %d Hz, Zeiger sichtbar %v, AES %.1f GB/s", w, h, monitorHz(""), cursorVisible(), cryptSpeed())
+	if _, err := newGPUGame(gameWish{Codecs: codecHEVC | codecH264}); err != nil {
+		t.Logf("ohne Grafikkarte erwartet: %v", err)
+	} else {
+		t.Log("läuft auf der Grafikkarte")
+	}
+	s, err := newGameSource(gameWish{Codecs: codecHEVC | codecH264, FPS: 30, Height: 720, Kbit: 8000}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%+v", s.info())
+	stop, n, keys := make(chan struct{}), 0, 0
+	time.AfterFunc(2*time.Second, func() { s.key() })
+	time.AfterFunc(3*time.Second, func() { close(stop) })
+	if err := s.run(stop, func() bool { return true }, func(p gamePacket) {
+		n++
+		if p.key {
+			keys++
+		}
+		if _, head := isKeyPacket(p.data, s.info().Codec); n == 1 && !head {
+			t.Error("erstes Bild ohne Kopf")
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.close()
+	t.Logf("%d Bilder, %d Schlüsselbilder", n, keys)
+	if n < 2 || keys < 2 {
+		t.Error("zu wenig Bilder")
+	}
+	r := benchEncoder(gameWish{Codecs: codecH264, Height: 720})
+	t.Logf("Analyse %+v, %d Bilder", r.benchCase, len(r.clip))
+	if r.Err != "" || r.FPS < 5 {
+		t.Error("Analyse")
+	}
+}
+
+// Nur mit PADTEST: installiert den Treiber und liest den Controller so, wie Spiele es tun (XInput).
+func TestWindowsPads(t *testing.T) {
+	if os.Getenv("PADTEST") == "" {
+		t.Skip()
+	}
+	if err := newPads(nil).set(0, make([]byte, 12)); !padDriver() && err != errNoPad {
+		t.Fatal("ohne Treiber: ", err)
+	}
+	at := time.Now()
+	if err := installPadDriver(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("Treiber nach %v", time.Since(at))
+	var big atomic.Int32
+	p := newPads(func(n int, b, s byte) { big.Store(int32(b)) })
+	state := []byte{0x10, 0x01, 0, 255, 0x40, 0, 0x80, 1, 0, 5, 0x7f, 0xff}
+	if err := p.set(0, state); err != nil {
+		t.Fatal(err)
+	}
+	dll := windows.NewLazySystemDLL("xinput1_4.dll")
+	if dll.Load() != nil {
+		dll = windows.NewLazySystemDLL("xinput9_1_0.dll")
+	}
+	get, set := dll.NewProc("XInputGetState"), dll.NewProc("XInputSetState")
+	if err := get.Find(); err != nil {
+		t.Skip("kein XInput: ", err)
+	}
+	type pad struct {
+		packet         uint32
+		buttons        uint16
+		lt, rt         byte
+		lx, ly, rx, ry int16
+	}
+	var st pad
+	ok := false
+	for i := 0; i < 50 && !ok; i++ {
+		time.Sleep(200 * time.Millisecond)
+		p.set(0, state)
+		r, _, _ := get.Call(0, uintptr(unsafe.Pointer(&st)))
+		ok = r == 0 && st.buttons == 0x1001
+	}
+	t.Logf("XInput %+v", st)
+	if !ok || st.rt != 255 || st.lx != 0x4000 || st.ly != -32767 || st.ry != 32767 {
+		t.Fatal("Controller kommt nicht an")
+	}
+	v := struct{ l, r uint16 }{0xC800, 0}
+	for i := 0; i < 20 && big.Load() == 0; i++ {
+		set.Call(0, uintptr(unsafe.Pointer(&v)))
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Logf("Vibration %d", big.Load())
+	if big.Load() != 0xC8 {
+		t.Error("Vibration kommt nicht zurück")
+	}
+	p.close()
+	time.Sleep(time.Second)
+	if r, _, _ := get.Call(0, uintptr(unsafe.Pointer(&st))); r == 0 {
+		t.Error("Controller bleibt angesteckt")
+	}
+}

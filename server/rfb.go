@@ -34,6 +34,7 @@ type Capturer interface {
 	Cursor() (img *CursorImg, changed bool)
 	Select(monitor string)
 	Origin() (x, y int)
+	Idle() (w, h int) // gerade kein Bild nötig; nur die Größe
 	Close()
 }
 
@@ -218,7 +219,7 @@ func (s *screenSession) reader(in Input, viewOnly bool) error {
 				in.Wheel(int(int16(binary.BigEndian.Uint16(b[0:]))), int(int16(binary.BigEndian.Uint16(b[2:]))))
 			}
 			s.poke()
-		case 253: // eigene Erweiterung: Video für bewegte Bereiche (Codecs; 0 = aus)
+		case 253: // eigene Erweiterung: Video für bewegte Bereiche (Codecs; 0 = aus, 128 = Bild ruht)
 			if _, err := io.ReadFull(r, b[:1]); err != nil {
 				return err
 			}
@@ -269,9 +270,10 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 	for {
 		s.mu.Lock()
 		want, full, q, closed, cursorOK := s.want, s.full, s.quality, s.closed, s.cursor
-		if vid.mask != s.video {
+		pause := s.video&0x80 != 0
+		if vid.mask != s.video&0x7f {
 			vid.close()
-			vid.mask, vid.failed = s.video, false
+			vid.mask, vid.failed = s.video&0x7f, false
 		}
 		if vid.enc != nil && mo.on && len(s.flow.sent) > 0 {
 			// Video wartet nicht auf jede Bestätigung, sonst bestimmt die Laufzeit die Bildrate
@@ -299,6 +301,32 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 			continue
 		}
 		start := time.Now()
+		if pause {
+			// Das Bild kommt über den Spielekanal; hier nur noch Zeigerform und Auflösung
+			gw, gh := cap.Idle()
+			img, changed := cap.Cursor()
+			if changed {
+				curImg, cursorPending = img, true
+			}
+			if gw == cw && gh == ch {
+				if prev = nil; cursorPending && cursorOK && curImg != nil {
+					var out bytes.Buffer
+					out.Write([]byte{0, 0, 0, 1})
+					cursorRect(&out, curImg)
+					cursorPending = false
+					s.mu.Lock()
+					s.want = false
+					s.flow.out(time.Now())
+					s.mu.Unlock()
+					if err := s.send(out.Bytes()); err != nil {
+						return err
+					}
+				} else {
+					wait(s.wake, 30*time.Millisecond)
+				}
+				continue
+			}
+		}
 		gw, gh, pix, err := cap.Grab()
 		if err != nil {
 			// z.B. Sperrbildschirm oder Auflösungswechsel: letztes Bild stehen lassen
@@ -405,9 +433,7 @@ func (s *screenSession) writer(cap Capturer, w, h int) error {
 		}
 		out.Write([]byte{0, 0, byte(n >> 8), byte(n)})
 		if sendCur {
-			rectHeader(&out, rect{curImg.HotX, curImg.HotY, curImg.W, curImg.H}, -239)
-			out.Write(curImg.Pix)
-			out.Write(curImg.Mask)
+			cursorRect(&out, curImg)
 			cursorPending = false
 		}
 		out.Write(frame)
@@ -448,6 +474,12 @@ func (s *screenSession) send(b []byte) error {
 	s.c.SetWriteDeadline(time.Now().Add(60 * time.Second))
 	_, err := s.c.Write(b)
 	return err
+}
+
+func cursorRect(o *bytes.Buffer, c *CursorImg) {
+	rectHeader(o, rect{c.HotX, c.HotY, c.W, c.H}, -239)
+	o.Write(c.Pix)
+	o.Write(c.Mask)
 }
 
 func rectHeader(o *bytes.Buffer, r rect, enc int32) {

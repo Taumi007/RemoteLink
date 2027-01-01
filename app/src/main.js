@@ -4,7 +4,7 @@ const path = require('path'); const fs = require('fs');
 const isMac = process.platform === 'darwin';
 if (process.env.REMOTELINK_DATA) app.setPath('userData', process.env.REMOTELINK_DATA); // nur für Tests
 
-const store = require('./store'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const macswap = require('./macswap'); const ui = require('./ui'); const features = require('./features'); const tray = require('./tray');
+const store = require('./store'); const A = require('./link'); const net = require('./net'); const share = require('./share'); const updater = require('./updater'); const cast = require('./cast'); const source = require('./castsource'); const macbild = require('./macbild'); const macswap = require('./macswap'); const ui = require('./ui'); const features = require('./features'); const P = require('./profiles'); const crypto = require('crypto'); const tray = require('./tray');
 const invite = require('./invite'); const follow = require('./follow'); const { Session, sshTarget } = require('./session'); const { Ssh } = require('./ssh');
 
 // Keine Hintergrundverbindungen ins Internet (Wörterbücher, Komponenten-Updates)
@@ -88,7 +88,7 @@ const T = (ch, fn) => handle(ch, (e) => isHome(e) || tray.isMini(e.sender), (_, 
 const H = (ch, fn) => handle(ch, isHome, (_, ...a) => fn(...a));
 const S = (ch, fn) => handle(ch, (e) => { const i = winInfo.get(e.sender.id); return i && { ...i, info: i, win: BrowserWindow.fromWebContents(e.sender) }; }, fn);
 
-H('list', () => ({ connections: store.list(), active: [...sessions.values()].map((s) => s.conn.id), settings: view(), canEncrypt: store.canEncrypt(), platform: process.platform, version: app.getVersion() }));
+H('list', () => ({ connections: store.list(), active: [...sessions.values()].map((s) => s.conn.id), settings: view(), canEncrypt: store.canEncrypt(), platform: process.platform, version: app.getVersion(), profiles: { list: P.all(store.settings()), std: P.standard(store.settings()) } }));
 H('save', (c) => {
   const host = String(c.host || '').trim(); if (!host || /[\s/\\]/.test(host)) throw new Error('Bitte einen Namen oder eine IP-Adresse eintragen.');
   if (!['windows', 'mac', 'vnc'].includes(c.type)) throw new Error('Unbekannte Art.');
@@ -106,7 +106,21 @@ H('ask-found', (d) => openGuest({ name: String(d.name), host: String(d.host), po
 H('invite', async (o) => { const { link, view } = await invite.create(o); const t = `Einladung zu „${require('os').hostname()}“ ${view ? '(nur ansehen)' : '(fernsteuern)'}\n${link}\n\nLink öffnen oder in RemoteLink unter „Einladung annehmen“ einfügen. Gilt einmal, nur im gleichen Netz oder über VPN.`; clipboard.writeText(t); return link; });
 H('invite-status', () => invite.status()); H('invite-revoke', () => invite.revoke()); H('join', (t) => join(t));
 H('diagnose', (c) => { const pw = c.password !== undefined ? c.password : store.password(c.id); return net.diagnose(c, pw, async () => { (await Ssh.connect(sshTarget(c, pw))).close(); }); });
-H('reachable', async (id) => { const c = store.get(id); if (!c) return false; return net.tcp(c.host, net.portOf(c), 2500).then((s) => { s.destroy(); return true; }, () => false); });
+H('reachable', async (id) => {
+  const c = store.get(id); if (!c) return { on: false }; if (c.type === 'windows') { const h = await A.peek(c.host, net.portOf(c), 2500).catch(() => null); if (h) return { on: true, version: h.version, old: updater.newer(app.getVersion(), h.version) }; }
+  return net.tcp(c.host, net.portOf(c), 2500).then((s) => { s.destroy(); return { on: true }; }, () => ({ on: false }));
+});
+// Anderen PC auffordern, sich zu aktualisieren, und warten, bis die neue Fassung antwortet
+H('remote-update', async (id) => {
+  const c = store.get(id); const password = store.password(id); if (!c || c.type !== 'windows') throw new Error('Das geht nur bei Windows-PCs mit RemoteLink.'); if (!password) throw new Error('Dafür muss das Passwort gespeichert sein.');
+  const at = { host: c.host, port: net.portOf(c), password, fp: c.fp }; const n = c.name || c.host; const was = (await A.peek(at.host, at.port, 4000).catch(() => { throw new Error(`„${n}“ ist nicht erreichbar.`); })).version; let want = null;
+  const r = await A.open(at, 'remote-update').catch((e) => { throw new Error(net.explain(e, c)); });
+  if (r.info.remoteUpdate) { r.sock.setTimeout(300000, () => r.sock.destroy()); const m = await r.f.json(1 << 16).catch(() => { throw new Error('Die Verbindung ist beim Update abgerissen. Bitte gleich noch einmal nachsehen.'); }).finally(() => r.sock.destroy()); if (!m.ok) throw new Error(m.error); if (m.state === 'current') return { version: was, current: true }; want = m.version; } else {
+    r.sock.destroy(); if (!r.info.mini) throw new Error(`Auf „${n}“ läuft noch Version ${was}. Das Update von hier aus geht erst ab 1.12, einmal muss es dort noch direkt gemacht werden.`); const k = await A.Control.connect(at); k.send({ op: 'update' }); await new Promise((x) => setTimeout(x, 15000)); k.close();
+  }
+  for (const end = Date.now() + 180000; Date.now() < end;) { await new Promise((x) => setTimeout(x, 2500)); const h = await A.peek(at.host, at.port, 2500).catch(() => null); if (h && h.version !== was && (!want || h.version === want)) return { version: h.version }; }
+  throw new Error(`„${n}“ hat das Update begonnen, meldet sich aber noch mit Version ${was}.`);
+});
 H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length) throw new Error('Dafür muss einmal eine Verbindung zu diesem PC bestanden haben.'); await net.wake(c.macs); });
 H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (['auto', 'notify', 'off'].includes(p.updates)) store.setSettings({ updates: p.updates });
   for (const k of ['autostart', 'stay']) if (typeof p[k] === 'boolean') store.setSettings({ [k]: p[k] }); if ('autostart' in p) { applyAutostart(); features.remember(); } if ('stay' in p) startTray(); return view(); });
@@ -127,7 +141,7 @@ H('tv-add', (h) => cast.addDevice(h)); H('tv-remove', (id) => cast.removeDevice(
 H('tv-miracast', () => { if (process.platform === 'win32') return shell.openExternal('ms-settings-connectabledevices:devicediscovery'); });
 H('copy', (t) => clipboard.writeText(String(t)));
 
-S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
+S('init', async ({ session: s, monitor }) => { const { pw, ...conn } = s.conn; return { profiles: { list: P.all(store.settings()), std: P.standard(store.settings()) }, conn, monitor, monitors: s.monitors, own: s.own, platform: process.platform, credentials: s.own ? null : { username: conn.user || '', password: s.password || '' }, hasFiles: features.on('files') && (s.own || !!conn.ssh), tv: features.on('tv'), ask: s.ask, privacy: s.privacy, input: s.input, pcKeys: store.settings().pcKeys !== false, pcSwap: store.settings().pcSwap ?? await macswap.swapped() }; });
 S('trust-key', ({ session: s }) => { s.trust = true; }); S('plain-vnc', ({ session: s }) => { s.plain = true; }); S('new-password', ({ session: s }, pw) => s.changePassword(pw)); S('copy-text', (_, t) => clipboard.writeText(String(t))); S('password-later', ({ session: s }) => { const t = Date.now() + 7 * 864e5; s.conn.pwLater = t; store.patch(s.conn.id, { pwLater: t }); });
 S('pc-swap', (_, on) => { store.setSettings({ pcSwap: !!on }); });
 S('pc-keys', (_, on) => { store.setSettings({ pcKeys: !!on }); });
@@ -135,7 +149,17 @@ S('password', ({ session: s }, pw, remember) => { s.password = pw; if (remember)
 S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monitor); });
 S('video-open', ({ session: s, win }, id, w) => { const n = (v) => (Number.isFinite(v) ? v : 0); if (s.conn.type === 'mac' && s.conn.ssh) s.openVideo(win, String(id), { x: n(w.x), y: n(w.y), w: n(w.w), h: n(w.h), codecs: n(w.codecs) & 3, ...(w.kbit ? { kbit: n(w.kbit) } : {}) }); });
 S('audio-open', ({ session: s, win }, id, o) => { if (s.own || (s.conn.type === 'mac' && s.conn.ssh)) s.openAudio(win, String(id), { mute: !!o.mute, low: !!o.low, auto: !!o.auto }); });
-S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'video', 'sound']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); });
+const gameWish = (w) => ({ codecs: w.codecs & 3, monitor: String(w.monitor || '').slice(0, 64), ...Object.fromEntries(['height', 'fps', 'kbit', 'quality'].map((k) => [k, Number.isFinite(w[k]) ? Math.round(w[k]) : 0])) });
+S('game-open', ({ session: s, win }, id, type, w) => { if (s.own) s.openGame(win, String(id), type === 'bench' ? 'bench' : 'game', gameWish(w)); });
+S('pad-driver', async ({ session: s, win }) => {
+  const r = await dialog.showMessageBox(win, { type: 'question', message: 'Controller-Treiber am anderen PC installieren?', detail: 'Damit Spiele dort deinen Controller sehen, braucht Windows einen virtuellen Controller. Den liefert der freie Treiber ViGEmBus 1.22.0 von Nefarius. Er ist signiert und verbreitet, wird aber nicht mehr weiterentwickelt.\n\nDer andere PC lädt ihn direkt von GitHub, prüft ihn und installiert ihn. Entfernen kannst du ihn dort in den Windows-Einstellungen unter „Apps“.', buttons: ['Installieren', 'Abbrechen'], defaultId: 0, cancelId: 1, noLink: true });
+  if (r.response !== 0) return false; await s.padInstall(); return true;
+});
+const sendProfiles = () => { for (const s of sessions.values()) s.emit('profiles', { list: P.all(store.settings()), std: P.standard(store.settings()) }); if (home) home.webContents.send('home', 'refresh'); };
+const anyWin = (e) => isHome(e) || winInfo.has(e.sender.id); const putProfiles = (l) => { store.setSettings({ profiles: P.setAll(l) }); sendProfiles(); };
+handle('profile-put', anyWin, (_, p) => { const l = [...P.all(store.settings())]; const id = String(p.id || crypto.randomUUID()); const i = l.findIndex((x) => x.id === id); const n = { ...p, id }; if (i < 0) l.push(n); else l[i] = n; putProfiles(l); return id; });
+handle('profile-del', anyWin, (_, id) => putProfiles(P.all(store.settings()).filter((x) => x.id !== id))); handle('profile-std', anyWin, (_, id) => { store.setSettings({ profile: String(id) }); sendProfiles(); }); H('profiles-reset', () => { store.setSettings({ profiles: null, profile: '' }); sendProfiles(); });
+S('options', ({ session: s, info }, p) => { const ok = ['scale', 'quality', 'viewOnly', 'ctrlCmd', 'swapCmd', 'clipboard', 'monitor', 'regions', 'sound']; const q = Object.fromEntries(Object.entries(p).filter(([k]) => ok.includes(k))); if ('profile' in p) q.profile = String(p.profile || '').slice(0, 40); if ('tune' in p) q.tune = p.tune ? P.clean(p.tune, true) : null; if ('monitor' in q) info.monitor = q.monitor; store.patch(s.conn.id, q); if (!store.get(s.conn.id)) Object.assign(s.conn, q); if ('profile' in q && home) home.webContents.send('home', 'refresh'); });
 S('new-window', ({ session: s }, monitor) => openWindow(s, monitor));
 S('sas', ({ session: s }) => s.ctl && s.ctl.send({ op: 'sas' }));
 S('privacy', async ({ session: s, win }, on) => {
@@ -171,11 +195,14 @@ S('s-tv-pin', (_, id, code) => cast.pin(String(id), code));
 S('s-tv-links-stop', () => cast.stopLinks()); S('s-tv-link', async ({ session: s }, { monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); clipboard.writeText(await cast.link({ monitor, target: s.target() })); });
 S('s-tv-start', ({ session: s }, { displays, monitor }) => { if (!s.own) throw new Error('Das geht nur mit Windows-PCs, auf denen RemoteLink läuft.'); return cast.start({ displays, monitor, title: s.conn.name || s.conn.host, target: s.target() }); });
 S('home', () => showHome());
-ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) c.sock.write(Buffer.from(d)); });
+ipcMain.on('chan-send', (e, id, d) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.sock && c.win.webContents === e.sender) { if (c.send) c.send(Buffer.from(d)); else c.sock.write(Buffer.from(d)); } });
 ipcMain.on('chan-close', (e, id) => { const i = winInfo.get(e.sender.id); const c = i && i.session.chans.get(id); if (c && c.win.webContents === e.sender) i.session.closeChan(id); });
 
 app.on('web-contents-created', (_, wc) => { wc.on('will-navigate', (e) => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); });
-app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else if (linkIn(argv)) joinArgs(argv); else showHome(); }); app.on('activate', showHome);
+const idleApp = () => !sessions.size && !source.active() && !macbild.active() && !cast.busy() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
+// Von einem anderen Gerät angestoßen: auch dann aktualisieren, wenn hier nur „Bescheid geben“ eingestellt ist
+const pullUpdate = () => updater.background(idleApp, () => store.setSettings({ startHidden: !home || !home.isVisible() })).then(() => { if (!home && !tray.active() && updater.get().state !== 'ready') setTimeout(() => { if (!home && !tray.active() && !sessions.size) app.quit(); }, 60000); }).catch(logErr);
+app.on('second-instance', (_, argv) => { if (argv.includes('--cast-source')) source.ensure().catch(logErr); else if (argv.includes('--aktualisieren')) pullUpdate(); else if (linkIn(argv)) joinArgs(argv); else showHome(); }); app.on('activate', showHome);
 app.on('window-all-closed', () => { if (!isMac && !tray.active()) app.quit(); });
 app.whenReady().then(() => {
   // Rechtschreibprüfung aus: sonst lädt Chromium Wörterbücher von Google-Servern
@@ -187,7 +214,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_, p) => allowed.includes(p));
   ui.serve(session.defaultSession); source.init(); macbild.serve(logErr); const chosen = features.fromSetup(); if (chosen) { store.setSettings({ autostart: !!chosen.autostart }); features.remember(); }
   const hidden = process.argv.includes('--tray') || !!store.settings().startHidden; store.setSettings({ startHidden: false });
-  if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
+  if (process.argv.includes('--aktualisieren')) { startTray(); pullUpdate(); } else if (process.argv.includes('--cast-source')) { source.ensure().catch(logErr); source.idle(); } else if (linkIn(process.argv)) { startTray(); if (!tray.active()) showHome(); joinArgs(process.argv); } else { startTray(); if (!hidden || !tray.active()) showHome(); }
   // Außerhalb von „Programme“ kann sich die App nicht selbst aktualisieren, und macOS vergisst leichter ihre Erlaubnisse
   if (isMac && app.isPackaged && !hidden && !app.isInApplicationsFolder() && !store.settings().moveAsked) {
     dialog.showMessageBox({ type: 'question', message: 'RemoteLink in den Ordner „Programme“ verschieben?', detail: 'Nur dort funktionieren automatische Updates zuverlässig. RemoteLink startet danach neu.', buttons: ['Verschieben', 'Nicht jetzt'], defaultId: 0, cancelId: 1 }).then((r) => { store.setSettings({ moveAsked: true }); if (r.response === 0) app.moveToApplicationsFolder({ conflictHandler: () => true }); }).catch(logErr);
@@ -197,8 +224,7 @@ app.whenReady().then(() => {
   updater.onChange((u) => { if (home) home.webContents.send('home', 'update', u); });
   const auto = () => {
     const m = updateMode(); if (m === 'notify') updater.check();
-    const idle = () => !sessions.size && !source.active() && !macbild.active() && !cast.busy() && !share.busy() && (!home || !home.isVisible() || (!home.isFocused() && powerMonitor.getSystemIdleTime() > 300));
-    if (m === 'auto') updater.background(idle, () => store.setSettings({ startHidden: !home || !home.isVisible() })).catch(logErr);
+    if (m === 'auto') updater.background(idleApp, () => store.setSettings({ startHidden: !home || !home.isVisible() })).catch(logErr);
   };
   if (app.isPackaged) { setTimeout(auto, 5000); setInterval(auto, 12 * 3600 * 1000); }
 });

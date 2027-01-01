@@ -41,9 +41,20 @@ func (d *duplicator) close() {
 }
 
 func (d *duplicator) open(a Monitor) error {
+	ad, out, err := findOutput(a.ID)
+	if err != nil {
+		return err
+	}
+	defer ad.release()
+	defer out.release()
+	return d.dupe(ad, out, a)
+}
+
+// findOutput sucht die Grafikkarte, an der der Monitor hängt.
+func findOutput(id string) (com, com, error) {
 	var fac com
 	if r, _, _ := pCreateFactory.Call(uintptr(unsafe.Pointer(iidFactory1)), uintptr(unsafe.Pointer(&fac))); fac == 0 {
-		return fmt.Errorf("DXGI: 0x%08X", uint32(r))
+		return 0, 0, fmt.Errorf("DXGI: 0x%08X", uint32(r))
 	}
 	defer fac.release()
 	for i := 0; i < 16; i++ {
@@ -64,18 +75,15 @@ func (d *duplicator) open(a Monitor) error {
 				mon      uintptr
 			}
 			out.call(7, uintptr(unsafe.Pointer(&desc)))
-			if windows.UTF16ToString(desc.name[:]) != a.ID || desc.rotation > 1 {
+			if windows.UTF16ToString(desc.name[:]) != id || desc.rotation > 1 {
 				out.release()
 				continue
 			}
-			err := d.dupe(ad, out, a)
-			out.release()
-			ad.release()
-			return err
+			return ad, out, nil
 		}
 		ad.release()
 	}
-	return fmt.Errorf("Monitor nicht über DXGI erreichbar")
+	return 0, 0, fmt.Errorf("Monitor nicht über DXGI erreichbar (gedreht?)")
 }
 
 func (d *duplicator) dupe(ad, out com, a Monitor) error {

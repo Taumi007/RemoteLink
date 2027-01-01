@@ -26,6 +26,7 @@ type Input interface {
 	Pointer(mask, x, y int)
 	Scan(code uint16, down bool) // Taste nach ihrer Lage, ohne Umweg über Zeichen
 	Wheel(x, y int)              // 120 = eine Raste; rechts und oben positiv
+	Move(mask, dx, dy int)       // Maus um einen Abstand verschieben, für Spiele
 	ReleaseAll()
 }
 
@@ -97,7 +98,10 @@ func keyEv(k keyIn) inputEv {
 func (in *winInput) Pointer(mask, x, y int) { in.q <- func() { in.pointer(mask, x, y) } }
 
 func (in *winInput) pointer(mask, x, y int) {
-	ox, oy := in.cap.Origin()
+	ox, oy := 0, 0
+	if in.cap != nil {
+		ox, oy = in.cap.Origin()
+	}
 	m := func(i uintptr) int { r, _, _ := pGetSystemMetrics.Call(i); return int(int32(r)) }
 	vx, vy, vw, vh := m(76), m(77), m(78), m(79)
 	if vw < 2 || vh < 2 {
@@ -106,8 +110,17 @@ func (in *winInput) pointer(mask, x, y int) {
 	// Mitte des Bildpunkts treffen, damit nichts um 1 Pixel verrutscht
 	ax := ((ox+x-vx)*65536 + 32768) / vw
 	ay := ((oy+y-vy)*65536 + 32768) / vh
-	evs := []inputEv{mouseEv(mouseIn{Dx: int32(ax), Dy: int32(ay), Flags: 0x0001 | 0x8000 | 0x4000})}
-	swap := m(23) != 0
+	in.buttons(mask, mouseEv(mouseIn{Dx: int32(ax), Dy: int32(ay), Flags: 0x0001 | 0x8000 | 0x4000}))
+}
+
+func (in *winInput) Move(mask, dx, dy int) {
+	in.q <- func() { in.buttons(mask, mouseEv(mouseIn{Dx: int32(dx), Dy: int32(dy), Flags: 0x0001})) }
+}
+
+func (in *winInput) buttons(mask int, move inputEv) {
+	evs := []inputEv{move}
+	sw, _, _ := pGetSystemMetrics.Call(23)
+	swap := sw != 0
 	btn := func(bit int, down, up uint32) {
 		if (mask^in.mask)&bit == 0 {
 			return

@@ -1,6 +1,6 @@
 'use strict';
 const fs = require('fs'); const path = require('path'); const crypto = require('crypto');
-const { app, safeStorage } = require('electron');
+const { app, safeStorage } = require('electron'); const P = require('./profiles');
 
 const file = () => path.join(app.getPath('userData'), 'remotelink.json');
 let data = null;
@@ -9,7 +9,7 @@ const DEFAULTS = { settings: { theme: 'dark', serverPort: 5980, updates: '' }, c
 function load() {
   if (data) return data;
   for (const f of [file(), file() + '.bak']) {
-    try { const d = JSON.parse(fs.readFileSync(f, 'utf8')); data = { ...DEFAULTS, ...d, settings: { ...DEFAULTS.settings, ...d.settings } }; return data; } catch { /* nächste Quelle */ }
+    try { const d = JSON.parse(fs.readFileSync(f, 'utf8')); data = { ...DEFAULTS, ...d, settings: { ...DEFAULTS.settings, ...d.settings } }; for (const c of data.connections) P.migrate(c); return data; } catch { /* nächste Quelle */ }
   }
   data = structuredClone(DEFAULTS); return data;
 }

@@ -1,19 +1,25 @@
-import { $, el, toast } from './dom.js'; import { suggest, MIN } from './password.js'; import { tvList, tvOptions, monitorSelect, soundSelect, linkRow } from './tv.js';
+import { $, el, toast } from './dom.js'; import { describe, editProfile } from './profile.js'; import { suggest, MIN } from './password.js'; import { tvList, tvOptions, monitorSelect, soundSelect, linkRow } from './tv.js';
 const { call, on } = window.api; let S; let editing = null;
 const KIND = { windows: 'Windows-PC', mac: 'Mac', vnc: 'VNC-Server' };
 const guard = (fn) => async (...a) => { try { await fn(...a); } catch (e) { toast(e.message); } };
 const busy = async (b, text, fn) => { const o = b.textContent; b.disabled = true; b.textContent = text; try { return await fn(); } finally { b.disabled = false; b.textContent = o; } };
 
 async function refresh() {
-  S = await call('list'); $('#ver').textContent = `Version ${S.version}`; $('#theme').value = S.settings.theme; drawOptions();
+  S = await call('list'); old.clear(); allOld(); $('#ver').textContent = `Version ${S.version}`; $('#theme').value = S.settings.theme; drawOptions();
   const l = [...S.connections].sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0));
   $('#list').replaceChildren(...(l.length ? l.map(card) : [el('div', { class: 'empty' }, 'Noch keine Verbindung gespeichert. Unten ein gefundenes Gerät auswählen oder „Neue Verbindung“ anklicken.')]));
 }
+// --- Andere PCs von hier aus aktualisieren ---
+const old = new Map(); const allOld = () => { $('#upall').hidden = [...old.values()].filter((o) => o.c.hasPassword).length < 2; };
+async function remoteUpdate(c, b) { const n = c.name || c.host; try { const r = await busy(b, 'Wird aktualisiert …', () => call('remote-update', c.id)); toast(r.current ? `„${n}“ hat schon die neueste Version.` : `„${n}“ hat jetzt Version ${r.version}.`, 7000); b.hidden = true; } catch (e) { toast(e.message, 9000); } }
+$('#upall').onclick = () => busy($('#upall'), 'Wird aktualisiert …', async () => { for (const o of [...old.values()]) if (o.c.hasPassword) await remoteUpdate(o.c, o.up); await refresh(); });
 function card(c) {
   const dot = el('span', { class: 'dot', title: 'wird geprüft' });
   const wake = c.macs?.length ? el('button', { class: 'flat', hidden: true, title: 'PC aus dem Standby holen (Wake-on-LAN)', onclick: guard(async () => { await call('wake', c.id); toast('Wecksignal gesendet. Der PC braucht dafür aktiviertes Wake-on-LAN.'); setTimeout(refresh, 15000); }) }, 'Aufwecken') : null;
-  call('reachable', c.id).then((r) => { dot.classList.toggle('on', r); dot.title = r ? 'erreichbar' : 'nicht erreichbar'; dot.setAttribute('aria-label', dot.title); if (wake) wake.hidden = r; });
-  return el('div', { class: 'item', ondblclick: () => open(c) }, dot, el('div', { class: 'grow' }, el('div', { class: 'name' }, c.name || c.host), el('div', { class: 'sub' }, `${KIND[c.type]} · ${c.host}${c.type === 'mac' && !c.ssh ? ' · Bild nicht verschlüsselt (SSH ist aus)' : ''}${S.active.includes(c.id) ? ' · verbunden' : ''}`)), wake,
+  const sub = el('div', { class: 'sub' }, `${KIND[c.type]} · ${c.host}${c.type === 'mac' && !c.ssh ? ' · Bild nicht verschlüsselt (SSH ist aus)' : ''}${S.active.includes(c.id) ? ' · verbunden' : ''}`); const up = el('button', { hidden: true, title: 'Der andere PC lädt die neue Version selbst und baut sie ein' }, 'Aktualisieren');
+  up.onclick = () => remoteUpdate(c, up);
+  call('reachable', c.id).then((r) => { dot.classList.toggle('on', r.on); dot.title = r.on ? 'erreichbar' : 'nicht erreichbar'; dot.setAttribute('aria-label', dot.title); if (wake) wake.hidden = r.on; if (r.version) sub.append(` · Version ${r.version}`); if (r.old) { up.hidden = !c.hasPassword; old.set(c.id, { c, up }); allOld(); } });
+  return el('div', { class: 'item', ondblclick: () => open(c) }, dot, el('div', { class: 'grow' }, el('div', { class: 'name' }, c.name || c.host), sub), wake, up,
     c.type === 'windows' && S.platform !== 'darwin' ? el('button', { class: 'flat', title: 'Der andere PC soll diesen hier steuern', onclick: () => offer(c) }, 'Um Hilfe bitten') : null, el('button', { class: 'flat', onclick: () => edit(c) }, 'Bearbeiten'), el('button', { class: 'flat danger', onclick: guard(async () => { await call('remove', c.id); refresh(); }) }, 'Löschen'), el('button', { class: 'pri', onclick: () => open(c) }, 'Verbinden'));
 }
 const open = guard(async (c) => {
@@ -46,9 +52,9 @@ function typeUi() {
 function edit(c) {
   editing = c; $('#dt').textContent = c.id ? 'Verbindung bearbeiten' : 'Neue Verbindung'; $('#form').reset(); F.type.value = c.type || 'windows';
   for (const k of ['name', 'host', 'port', 'user', 'sshUser']) F[k].value = c[k] || ''; F.ssh.checked = c.id ? !!c.ssh : (c.type || '') !== 'vnc'; F.password.placeholder = c.hasPassword ? '(gespeichert – nur zum Ändern ausfüllen)' : S.canEncrypt ? '' : 'wird hier nicht gespeichert';
-  $('#diag').hidden = true; typeUi(); $('#dlg').showModal(); (c.host ? F.password : F.host).focus();
+  const pr = S.profiles; F.profile.replaceChildren(el('option', { value: '' }, `Standard (${pr.list.find((p) => p.id === pr.std).name})`), ...pr.list.map((p) => el('option', { value: p.id }, p.name))); F.profile.value = pr.list.some((p) => p.id === c.profile) ? c.profile : ''; $('#ptune').hidden = !c.tune; F.untune.checked = false; $('#diag').hidden = true; typeUi(); $('#dlg').showModal(); (c.host ? F.password : F.host).focus();
 }
-const collect = () => { const t = F.type.value; const o = { id: editing.id, type: t, name: F.name.value.trim(), host: F.host.value.trim(), port: Number(F.port.value.trim()) || (F.port.value.trim() ? -1 : ''), user: t === 'windows' ? '' : F.user.value.trim(), ssh: t !== 'windows' && F.ssh.checked, sshUser: t === 'vnc' ? F.sshUser.value.trim() : '' }; if (F.password.value || !editing.hasPassword) o.password = F.password.value; return o; };
+const collect = () => { const t = F.type.value; const o = { id: editing.id, type: t, name: F.name.value.trim(), host: F.host.value.trim(), port: Number(F.port.value.trim()) || (F.port.value.trim() ? -1 : ''), user: t === 'windows' ? '' : F.user.value.trim(), ssh: t !== 'windows' && F.ssh.checked, sshUser: t === 'vnc' ? F.sshUser.value.trim() : '', profile: F.profile.value, ...(F.untune.checked || F.profile.value !== (editing.profile || '') ? { tune: null } : {}) }; if (F.password.value || !editing.hasPassword) o.password = F.password.value; return o; };
 $('#form').addEventListener('change', (e) => { if (e.target.name === 'type' && e.target.value === 'mac') F.ssh.checked = true; typeUi(); });
 $('#form').addEventListener('submit', async (e) => { e.preventDefault(); try { await call('save', collect()); $('#dlg').close(); await refresh(); scan(); } catch (x) { show([{ ok: false, label: x.message }]); } });
 $('#cancel').onclick = () => $('#dlg').close();
@@ -127,7 +133,15 @@ async function serverNote() {
 $('#uchk').onclick = guard(() => busy($('#uchk'), 'Suche …', async () => drawUpdate(await call('update-check'))));
 // --- Einstellungen ---
 const FEAT = [['share', 'Diesen PC freigeben', 'Tab „Dieser PC“. Eine laufende Freigabe bleibt, bis du sie dort entfernst.'], ['files', 'Dateien übertragen'], ['tv', 'Auf Fernseher zeigen', 'Über Home Assistant mit Restaurant Signage'], ['sonos', 'Ton auf Sonos ausgeben', 'Den Lautsprecher wählst du unter „Fernseher“ → „Ton“. Gefunden werden Lautsprecher im eigenen Netz und die aus Home Assistant.'], ['tray', 'Symbol im Infobereich']];
+function drawProfiles() {
+  const { list, std } = S.profiles; const users = (id) => S.connections.filter((c) => (c.profile || '') === id).map((c) => c.name || c.host);
+  const change = guard(async (p) => { const r = await editProfile(p, { removable: list.length > 1 }); if (r?.remove) await call('profile-del', p.id); else if (r) await call('profile-put', r.profile); });
+  $('#profs').replaceChildren(...list.map((p) => { const i = el('input', { type: 'radio', name: 'std', checked: p.id === std, title: 'Als Standard verwenden' }); i.onchange = guard(() => call('profile-std', p.id)); const u = users(p.id); return el('div', { class: 'item' }, i, el('div', { class: 'grow' }, el('div', { class: 'name' }, p.name, p.id === std && el('span', { class: 'dim' }, '  Standard')), el('div', { class: 'sub' }, describe(p), u.length > 0 && ` · für ${u.join(', ')}`)), el('button', { class: 'flat', onclick: () => change(p) }, 'Bearbeiten')); }));
+}
+$('#pnew').onclick = guard(async () => { const r = await editProfile({ mode: 'work', quality: 7, video: 'auto', height: 0, fps: 0, kbit: 0, name: '' }, { removable: false, title: 'Neues Profil' }); if (r) await call('profile-put', r.profile); });
+$('#preset').onclick = guard(async () => { await call('profiles-reset'); toast('Die Profile sind wieder wie am Anfang.'); });
 function drawOptions() {
+  drawProfiles();
   const o = S.settings; const f = o.features; $('#updates').value = o.updates; $('#autostart').checked = o.autostart; $('#stay').checked = o.stay; $('#trayopts').hidden = !f.tray; const win = S.platform === 'win32'; $('#updates').querySelector('[value=auto]').hidden = S.platform === 'linux';
   $('#feats').replaceChildren(...FEAT.map(([k, t, h]) => { const i = el('input', { type: 'checkbox', checked: f[k], name: k }); i.onchange = guard(async () => { await call('features', { [k]: i.checked }); await refresh(); }); return el('label', { class: 'c' }, i, el('span', {}, t, h ? el('br') : null, h ? el('small', { class: 'dim' }, h) : null)); }));
   document.querySelector('[data-tab=share]').hidden = !f.share; document.querySelector('[data-tab=tv]').hidden = !f.tv;

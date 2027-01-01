@@ -471,7 +471,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		defer s.grants.use(h.SID, func() { raw.Close() })()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "game": !mini, "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -505,6 +505,16 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 			t.SetWriteBuffer(16 << 10)
 		}
 		err = serveAudio(c, !viewOnly)
+	case "game", "bench":
+		if h.Type == "bench" {
+			err = serveBench(c)
+		} else {
+			err = serveGame(c, viewOnly)
+		}
+	case "remote-update":
+		if h.SID == "" && !viewOnly {
+			err = s.remoteUpdate(c)
+		}
 	case "files":
 		if viewOnly {
 			c.writeJSON(map[string]any{"ok": false, "error": "Dieser PC erlaubt nur Zuschauen."})
@@ -592,6 +602,14 @@ func (s *Server) serveControl(c *frameConn, viewOnly, byPassword bool, host stri
 				r = map[string]any{"ev": "password", "ok": false, "text": err.Error()}
 			}
 			c.writeJSON(r)
+		case "pad-driver": // ausdrücklich gewünscht: Controller-Treiber einrichten
+			go func() {
+				r := map[string]any{"ev": "pad-driver", "ok": true}
+				if err := installPadDriver(); err != nil {
+					r["ok"], r["text"] = false, err.Error()
+				}
+				c.writeJSON(r)
+			}()
 		case "update": // Mini-Server: Die App hat gemerkt, dass er veraltet ist
 			go func() {
 				if err := s.checkMini(); err != nil {

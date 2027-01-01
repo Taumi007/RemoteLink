@@ -37,6 +37,11 @@ class Session {
     })().catch(() => false).finally(() => { this.moving = null; });
     return this.moving;
   }
+  // Controller-Treiber am anderen PC einrichten lassen
+  async padInstall() {
+    const c = this.ctl; if (!c || c.sock.destroyed) throw new Error('Die Verbindung ist gerade unterbrochen.');
+    const r = await new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('Der andere PC hat nicht rechtzeitig geantwortet.')), 300000); c.once('pad-driver', (m) => { clearTimeout(t); res(m); }); c.once('close', () => { clearTimeout(t); rej(new Error('Die Verbindung ist abgerissen.')); }); c.send({ op: 'pad-driver' }); }); if (!r.ok) throw new Error(r.text);
+  }
   adopt(pw) { this.password = pw; this.next = ''; if (store.get(this.conn.id)) store.put({ id: this.conn.id, password: pw }); }
   // Passwort des anderen PCs ändern. Vorher merken, falls die Verbindung mitten drin abreißt.
   async changePassword(pw) {
@@ -129,6 +134,30 @@ class Session {
       const s = await this.macHelper(gone, 'flüssiges Video'); if (!s) return;
       c.sock = s; send('open'); s.on('data', (d) => send('data', d)); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); }); s.write(`${JSON.stringify(wish)}\n`);
     } catch (e) { this.chans.delete(id); send('fail', { code: e.code, message: e.message }); }
+  }
+
+  // --- Spielemodus und Analyse: Bild über einen eigenen Kanal, je Rahmen 8 Byte Ankunftszeit voran ---
+  async openGame(win, id, type, wish) {
+    const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); }; const c = { win }; this.chans.set(id, c); const gone = () => this.chans.get(id) !== c || dead(); const now = () => performance.timeOrigin + performance.now();
+    try {
+      await this.auth(); if (gone()) return; const r = await this.reach(() => A.open(this.target(), type)); if (gone()) { r.sock.destroy(); return; }
+      if (!r.info.game) { r.sock.destroy(); throw Object.assign(new Error('Der Server auf dem anderen PC ist zu alt für den Spielemodus. Er braucht RemoteLink 1.12 oder neuer.'), { code: 'old' }); }
+      const { f, sock } = r; c.sock = sock; c.send = (d) => f.write(d); f.writeJSON(wish); send('open'); this.padDriver = !!r.info.padDriver; const t0 = now();
+      // Uhren angleichen: Die schnellste von mehreren Antworten ist am genauesten
+      const pings = []; const ping = () => f.writeJSON({ op: 'ping', t: now() }); if (type === 'game') { ping(); c.tick = setInterval(ping, 500); }
+      let net = 0; let first = 0;
+      (async () => {
+        for (;;) {
+          const b = await f.frame(64 << 20); const t = now();
+          if (b[0] === 2) { net += b.length; if (!first) first = t; continue; }
+          if (b[0] === 0) {
+            const m = JSON.parse(b.toString('utf8', 1)); if ('pong' in m) { const rtt = t - m.pong; pings.push({ rtt, off: m.pong + rtt / 2 - m.now, t }); while (pings[0].t < t - 20000) pings.shift(); send('clock', pings.reduce((a, x) => (x.rtt < a.rtt ? x : a))); continue; }
+            if (m.step === 'netz') send('net', { rtt: t - t0 }); else if (m.net) { send('net', { mbit: net * 8 / 1e3 / Math.max(1, t - first) }); }
+          }
+          const d = Buffer.allocUnsafe(8 + b.length); d.writeDoubleBE(t, 0); b.copy(d, 8); send('data', d);
+        }
+      })().catch(() => {}).finally(() => { clearInterval(c.tick); sock.destroy(); if (this.chans.get(id) === c) { this.chans.delete(id); send('close'); } });
+    } catch (e) { if (this.chans.get(id) === c) this.chans.delete(id); send('fail', { code: e.code, message: e.message }); }
   }
 
   // --- Ton des anderen Geräts: Rahmen aus Art (0 Angaben als JSON, 1 Ton mit 16 Bit) und Daten ---

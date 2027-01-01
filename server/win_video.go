@@ -110,6 +110,7 @@ type mfEncoder struct {
 	rate       int
 	q          chan func()
 	quit       chan struct{}
+	pipe       *gpuPipe // Spielemodus: Bilder kommen als Textur
 }
 
 type mftType struct{ major, sub windows.GUID }
@@ -178,7 +179,7 @@ func (e *mfEncoder) open(mask byte) error {
 		return done
 	}
 	// H.265 lohnt sich nur mit Hardware; in Software käme die Bildrate nicht zustande
-	if try(codecHEVC, true) || try(codecH264, true) || try(codecH264, false) {
+	if try(codecHEVC, true) || try(codecH264, true) || e.pipe == nil && try(codecH264, false) {
 		return nil
 	}
 	if len(errs) == 0 {
@@ -246,13 +247,22 @@ func (e *mfEncoder) start(act com, codec byte, hw bool) error {
 			at.setU32(mftUnlock, 1)
 		}
 		at.setU32(lowLatency, 1)
+		aware := at.getU32(mftD3DAware) != 0
 		at.release()
+		if e.pipe != nil && !aware {
+			return errors.New("nimmt keine Texturen")
+		}
+	}
+	if e.pipe != nil { // gehört der Encoder zu einer anderen Grafikkarte, scheitert es hier
+		if err := e.t.try("Grafikkarte", 23, 2, uintptr(e.pipe.mgr)); err != nil {
+			return err
+		}
 	}
 	e.api = e.t.query(iidCodecAPI)
 	if !e.set(apiRateMode, 19, 4) { // möglichst wenig Verzögerung, sonst gleichmäßige Rate
 		e.set(apiRateMode, 19, 0)
 	}
-	e.set(apiMeanRate, 19, uint64(e.rate)*1000)
+	e.setRate(e.rate)
 	e.set(lowLatency, 11, 0xffff)
 	e.set(apiBFrames, 19, 0)
 	e.set(apiGOP, 19, uint64(e.fps*600))
@@ -313,12 +323,18 @@ func (e *mfEncoder) start(act com, codec byte, hw bool) error {
 		}
 	}
 	// Probe: Grafiktreiber melden Encoder mitunter an, obwohl sie nichts liefern
-	gray := make([]byte, e.w*e.h*3/2)
-	for i := range gray {
-		gray[i] = 128
+	var feed func() (com, error)
+	if e.pipe != nil {
+		feed = e.pipe.convert
+	} else {
+		gray := make([]byte, e.w*e.h*3/2)
+		for i := range gray {
+			gray[i] = 128
+		}
+		feed = func() (com, error) { return nvSample(gray) }
 	}
 	for i := 0; i < 12; i++ {
-		if b, _, err := e.encode(gray, i == 0, 300*time.Millisecond); err != nil {
+		if b, _, err := e.feed(feed, i == 0, 300*time.Millisecond); err != nil {
 			return err
 		} else if len(b) > 0 {
 			return nil
@@ -375,7 +391,11 @@ func (e *mfEncoder) events(until time.Time, ok func() bool) error {
 			if time.Now().After(until) {
 				return nil
 			}
-			time.Sleep(500 * time.Microsecond)
+			if e.pipe != nil {
+				time.Sleep(200 * time.Microsecond)
+			} else {
+				time.Sleep(500 * time.Microsecond)
+			}
 			continue
 		}
 		if bad(hr) {
@@ -395,6 +415,28 @@ func (e *mfEncoder) events(until time.Time, ok func() bool) error {
 }
 
 func (e *mfEncoder) encode(nv []byte, key bool, wait time.Duration) ([]byte, bool, error) {
+	return e.feed(func() (com, error) { return nvSample(nv) }, key, wait)
+}
+
+func nvSample(nv []byte) (com, error) {
+	s, b, err := newSample(len(nv))
+	if err != nil {
+		return 0, err
+	}
+	defer b.release()
+	var p *byte
+	if err := b.try("Puffer", 3, uintptr(unsafe.Pointer(&p)), 0, 0); err != nil {
+		s.release()
+		return 0, err
+	}
+	copy(unsafe.Slice(p, len(nv)), nv)
+	b.call(4)
+	b.call(6, uintptr(len(nv)))
+	return s, nil
+}
+
+// feed holt sich ein Bild, sobald der Encoder eines annimmt, und wartet auf das Paket.
+func (e *mfEncoder) feed(next func() (com, error), key bool, wait time.Duration) ([]byte, bool, error) {
 	until := time.Now().Add(wait)
 	if e.async {
 		if err := e.events(until, func() bool { return e.need > 0 }); err != nil {
@@ -407,19 +449,11 @@ func (e *mfEncoder) encode(nv []byte, key bool, wait time.Duration) ([]byte, boo
 	if key {
 		e.set(apiForceKey, 19, 1)
 	}
-	s, b, err := newSample(len(nv))
+	s, err := next()
 	if err != nil {
 		return nil, false, err
 	}
 	defer s.release()
-	defer b.release()
-	var p *byte
-	if err := b.try("Puffer", 3, uintptr(unsafe.Pointer(&p)), 0, 0); err != nil {
-		return nil, false, err
-	}
-	copy(unsafe.Slice(p, len(nv)), nv)
-	b.call(4)
-	b.call(6, uintptr(len(nv)))
 	d := int64(10000000 / e.fps)
 	s.call(36, uintptr(e.n*d))
 	s.call(38, uintptr(d))
@@ -520,7 +554,14 @@ func (e *mfEncoder) Encode(nv []byte, key bool) (b []byte, k bool, err error) {
 	return
 }
 func (e *mfEncoder) SetRate(kbit int) {
-	e.do(func() { e.rate = kbit; e.set(apiMeanRate, 19, uint64(kbit)*1000) })
+	e.do(func() { e.setRate(kbit) })
+}
+func (e *mfEncoder) setRate(kbit int) {
+	e.rate = kbit
+	e.set(apiMeanRate, 19, uint64(kbit)*1000)
+	if e.pipe != nil { // kein Bild darf viel größer sein als die anderen, sonst stockt die Leitung
+		e.set(apiBuffer, 19, uint64(kbit)*1000/uint64(e.fps)*3)
+	}
 }
 func (e *mfEncoder) Info() (byte, bool, string) { return e.codec, e.hw, e.name }
 func (e *mfEncoder) Close()                     { close(e.quit) }

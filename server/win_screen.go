@@ -205,6 +205,16 @@ func (c *winCapturer) do(f func()) {
 
 func (c *winCapturer) Close() { close(c.stop) }
 
+// Idle gibt die Aufnahme frei, solange der Spielemodus sie braucht: Windows erlaubt je Programm nur eine.
+func (c *winCapturer) Idle() (w, h int) {
+	c.do(func() {
+		c.dup.close()
+		a := c.refreshArea()
+		w, h = a.W, a.H
+	})
+	return
+}
+
 func (c *winCapturer) Select(m string) {
 	c.mu.Lock()
 	c.mon, c.areaAt = m, time.Time{}
