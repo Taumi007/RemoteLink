@@ -13,7 +13,7 @@ function ownSession() {
   if (ses) return ses; ses = session.fromPartition('mitschnitt'); require('./ui').serve(ses); const ok = ['media', 'display-capture']; ses.setPermissionRequestHandler((_, p, cb) => cb(ok.includes(p))); ses.setPermissionCheckHandler((_, p) => ok.includes(p));
   ses.setDisplayMediaRequestHandler(async (req, cb) => {
     try {
-      const d = screen.getAllDisplays().find((x) => String(x.id) === cur.opts.display) || screen.getPrimaryDisplay(); const list = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }); const s = list.find((x) => x.display_id === String(d.id)) || list[0]; cur.try = (cur.try || 0) + 1;
+      const d = screen.getAllDisplays().find((x) => String(x.id) === cur.opts.display) || screen.getPrimaryDisplay(); const list = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }); const s = list.find((x) => x.display_id === String(d.id)) || list[0]; cur.try = (cur.try || 0) + 1; if (!app.isPackaged) console.log('Quelle', s && s.id, list.length, req.audioRequested, cur.try);
       // Ohne den Ton von RemoteLink selbst, sonst wäre die Stimme des anderen mit im Spielton
       cb({ video: s, ...(req.audioRequested ? { audio: isWin && cur.try === 1 ? 'loopbackWithoutChrome' : 'loopback' } : {}) });
     } catch { cb({}); }
