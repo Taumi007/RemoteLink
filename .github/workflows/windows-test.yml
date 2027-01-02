@@ -123,4 +123,7 @@ jobs:
           v() { plutil -extract CFBundleShortVersionString raw /Applications/RemoteLink.app/Contents/Info.plist; }
           echo "vorher $(v)"; REMOTELINK_DATA="$RUNNER_TEMP/d" /Applications/RemoteLink.app/Contents/MacOS/RemoteLink & P=$!
           for i in $(seq 60); do [ "$(v 2>/dev/null)" != 0.9.0 ] && ! kill -0 $P 2>/dev/null && break; sleep 2; done; sleep 8
-          cat "$RUNNER_TEMP/d/fehler.log" || true; pgrep -fl "/Applications/RemoteLink.app/Contents/MacOS/RemoteLink"; echo "nachher $(v)"; [ "$(v)" != 0.9.0 ]; codesign --verify --deep --strict /Applications/RemoteLink.app; echo "ok Mac hat sich selbst aktualisiert"
+          cat "$RUNNER_TEMP/d/fehler.log" || true; pgrep -fl "/Applications/RemoteLink.app/Contents/MacOS/RemoteLink"; echo "nachher $(v)"
+          # GitHub erlaubt je Adresse nur 60 Abfragen in der Stunde, und die Adresse teilen sich hier viele
+          if [ "$(v)" = 0.9.0 ] && grep -q 'HTTP 403' "$RUNNER_TEMP/d/fehler.log" && [ "$(curl -s https://api.github.com/rate_limit | plutil -extract rate.remaining raw - )" = 0 ]; then echo '::warning::Selbst-Update am Mac NICHT geprüft: GitHub lässt von diesem Testrechner gerade keine Abfragen mehr zu'; kill $P; exit 0; fi
+          [ "$(v)" != 0.9.0 ]; codesign --verify --deep --strict /Applications/RemoteLink.app; echo "ok Mac hat sich selbst aktualisiert"
