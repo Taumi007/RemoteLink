@@ -1,5 +1,5 @@
 'use strict';
-const { linkSpeed } = require('./linkspeed');
+const { clock } = require('./clock'); const { linkSpeed } = require('./linkspeed');
 const { clipboard, dialog } = require('electron'); const { randomUUID } = require('crypto');
 const A = require('./link'); const net = require('./net'); const { Ssh } = require('./ssh'); const { Transfers } = require('./transfer'); const store = require('./store'); const follow = require('./follow'); const { newer } = require('./updater'); const { Duo } = require('./duo');
 
@@ -85,7 +85,7 @@ class Session {
     win.on('blur', () => { if (this.focused === win) this.focused = null; });
     win.on('closed', () => { this.windows.delete(win); this.fit(win, ''); for (const [id, c] of this.chans) if (c.win === win) this.closeChan(id); if (this.focused === win) this.focused = null; if (!this.windows.size) this.close(); });
     // Solange ein Fenster aktiv ist, lokale Änderungen der Zwischenablage mitnehmen
-    if (!this.poll) this.poll = setInterval(() => { if (this.focused) this.pushClip(); }, 500);
+    if (!this.poll) this.poll = setInterval(() => { if (this.focused && ![...this.chans.values()].some((c) => c.game)) this.pushClip(); }, 500); // beim Spielen nicht: Auslesen hält kurz alles auf
   }
 
   // --- Nebenkanal (Steuerung bzw. SSH) ---
@@ -171,7 +171,7 @@ class Session {
 
   // --- Spielemodus und Analyse: Bild über einen eigenen Kanal, je Rahmen 8 Byte Ankunftszeit voran ---
   async openGame(win, id, type, wish) {
-    const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); }; const c = { win }; this.chans.set(id, c); const gone = () => this.chans.get(id) !== c || dead(); const now = () => performance.timeOrigin + performance.now();
+    const dead = () => win.isDestroyed(); const send = (ev, d) => { if (!dead()) win.webContents.send('chan', id, ev, d); }; const c = { win, game: type === 'game' }; this.chans.set(id, c); const gone = () => this.chans.get(id) !== c || dead(); const now = clock;
     try {
       await this.auth(); if (gone()) return; const r = await this.reach(() => A.open(this.target(), type)); if (gone()) { r.sock.destroy(); return; }
       if (!r.info.game) { r.sock.destroy(); throw Object.assign(new Error('Der Server auf dem anderen PC ist zu alt für den Spielemodus. Er braucht RemoteLink 1.12 oder neuer.'), { code: 'old' }); }

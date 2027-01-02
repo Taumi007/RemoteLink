@@ -337,6 +337,7 @@ func newGPUGame(w gameWish) (gameSource, error) {
 		g.desk.follow(true)
 		windows.CoInitializeEx(0, 0)
 		gpuBegin()
+		nvPower()
 		err := g.openDup(w)
 		if err != nil {
 			gpuEnd()
@@ -583,6 +584,7 @@ func benchEncoder(w gameWish, cpu bool) benchResult {
 			err = errors.New("nur zum Vergleich")
 		} else if !gpuCrashed() {
 			gpuBegin()
+			nvPower()
 			r, err = benchGPU(w)
 			gpuEnd()
 		}

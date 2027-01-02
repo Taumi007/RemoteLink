@@ -44,6 +44,20 @@ export function advice(r) {
 }
 // Die Einstellung als Werte für das Bildprofil
 export function setting(b, hz) { const fps = [240, 165, 144, 120, 90, 60, 30].find((x) => x <= b.can) || 30; return { mode: 'game', video: VIDEO[b.codec], height: b.full ? 0 : b.h, fps: hz && b.can >= hz ? 0 : fps, kbit: b.codec < 4 && b.kbit || 0 }; }
+// Ruckler: Bilder, nach denen hier zu lange nichts kam, und wo die Lücke entstand.
+// l: je Bild { shown, out (Uhr dort), at, paint (Uhr hier), still } in ms
+export const CAUSE = { there: 'schon im Spiel oder in Windows dort', enc: 'beim Abholen und Kodieren', net: 'auf dem Weg hierher', here: 'beim Dekodieren und Zeichnen hier' };
+export function hitches(l, fps) {
+  const big = 1600 / fps; const o = { n: 0, there: 0, enc: 0, net: 0, here: 0, sec: l.length > 1 ? (l[l.length - 1].paint - l[0].paint) / 1000 : 0, every: 0 }; const at = [];
+  for (let i = 1; i < l.length; i++) {
+    const a = l[i - 1]; const b = l[i]; if (a.still || b.still || b.paint - a.paint <= big) continue; const k = b.shown - a.shown > big ? 'there' : b.out - a.out > big ? 'enc' : b.at - a.at > big ? 'net' : 'here'; o[k]++; o.n++; at.push(b.paint);
+  }
+  if (at.length > 1) o.every = (at[at.length - 1] - at[0]) / (at.length - 1) / 1000; return o;
+}
+export function hitchText(o) {
+  if (o.sec < 3) return ''; const s = (x) => x.toLocaleString('de-AT', { maximumFractionDigits: 1 }); if (!o.n) return `Ruckler in den letzten ${Math.round(o.sec)} s: keine.`;
+  return `Ruckler in den letzten ${Math.round(o.sec)} s: ${o.n}${o.every ? `, im Schnitt alle ${s(o.every)} s` : ''}. Entstanden: ${Object.entries(CAUSE).filter(([k]) => o[k]).map(([k, t]) => `${o[k]} ${t}`).join(', ')}.`;
+}
 // Eingabe bis Bild. l: je Klick { way, app, back, total } in ms
 export function inputSummary(l, lost = 0) {
   const o = { n: l.length, lost }; for (const k of ['way', 'app', 'back', 'total']) o[k] = mean(l.map((x) => x[k])); o.rep = l.filter((x) => x.rep).length; const q = l.filter((x) => x.rep === 0); if (q.length) for (const k of ['show', 'enc', 'net', 'dec', 'draw']) o[k] = mean(q.map((x) => x[k])); o.mid = quant(l.map((x) => x.total), 0.5); o.worst = quant(l.map((x) => x.total), 0.95); return o;

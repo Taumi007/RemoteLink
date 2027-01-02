@@ -489,6 +489,7 @@ func uninstall() error {
 	}
 	run("netsh.exe", "advfirewall", "firewall", "delete", "rule", "name="+fwRule)
 	removeVmon()
+	removeNvPower()
 	leaveSafeMode()
 	if b, err := os.ReadFile(filepath.Join(dataDir(), "sas-gesetzt")); err == nil {
 		if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`, registry.SET_VALUE); err == nil {
