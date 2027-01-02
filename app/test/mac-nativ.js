@@ -1,0 +1,4 @@
+// Auf dem Mac: meldet das Hilfsprogramm die echten Pixel?
+const { execFileSync } = require('child_process'); const path = require('path'); const assert = require('node:assert'); process.env.REMOTELINK_BILD = path.join(__dirname, '../mac/bin/remotelink-bild');
+const id = execFileSync('swift', ['-e', 'import CoreGraphics; let d = CGMainDisplayID(); let m = CGDisplayCopyDisplayMode(d)!; print(d, m.pixelWidth, m.pixelHeight)'], { encoding: 'utf8' }).trim(); console.log('Hauptbildschirm', id);
+const out = execFileSync(process.env.REMOTELINK_BILD, ['nativ', id.split(' ')[0]], { encoding: 'utf8', timeout: 5000 }); console.log('nativ', JSON.stringify(out)); assert.match(out, /^(\d+ \d+)?\n$/); assert.equal(execFileSync(process.env.REMOTELINK_BILD, ['nativ', '4242'], { encoding: 'utf8', timeout: 5000 }), '\n'); console.log('ok');

@@ -445,6 +445,13 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
 setvbuf(stdout, nil, _IONBF, 0)
 signal(SIGPIPE, SIG_IGN)
+// "nativ <Nummer>": echte Pixel eines Bildschirms. Skaliert macOS, rechnet es intern mit anderen Größen.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "nativ", let id = UInt32(CommandLine.arguments[2]) {
+  let all = CGDisplayCopyAllDisplayModes(id, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode] ?? []
+  let m = all.filter { $0.ioFlags & 0x0200_0000 != 0 }.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
+  print(m.map { "\($0.pixelWidth) \($0.pixelHeight)" } ?? "")
+  exit(0)
+}
 guard let line = readLine(), let wish = try? JSONDecoder().decode(Wish.self, from: Data(line.utf8)) else { exit(2) }
 if wish.audio == true {
   let sound = Sound()
