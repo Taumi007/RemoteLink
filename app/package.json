@@ -111,6 +111,10 @@
         {
           "from": "mac/bin/remotelink-bild",
           "to": "remotelink-bild"
+        },
+        {
+          "from": "mac/bin/remotelink-maus.node",
+          "to": "remotelink-maus.node"
         }
       ],
       "identity": "-",
