@@ -267,8 +267,10 @@ func vmonOn(m dispMode) error {
 		return err
 	}
 	for i := 0; ; i++ { // kurz nach dem Einschalten kennt Windows die Auflösungen noch nicht alle
-		if err = setMode(id, m); err != nil && i > 4 {
-			err = setMode(id, dispMode{m.W, m.H, 60})
+		if err = setMode(id, vmonFast(m)); err != nil && i > 4 {
+			if err = setMode(id, m); err != nil {
+				err = setMode(id, dispMode{m.W, m.H, 60})
+			}
 		}
 		if err == nil || i > 8 {
 			return err

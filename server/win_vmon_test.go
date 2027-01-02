@@ -26,7 +26,7 @@ func TestWindowsVmon(t *testing.T) {
 		t.Fatal("sollte aus sein")
 	}
 	os.MkdirAll(dataDir(), 0o700)
-	for _, m := range []dispMode{{3440, 1440, 120}, {2560, 1600, 60}} {
+	for _, m := range []dispMode{{3440, 1440, 120}, {3840, 1600, 75}} {
 		b = time.Now()
 		if on, err := vmon.hold(t, m, false); !on || err != nil {
 			t.Fatal(on, err)
@@ -39,6 +39,9 @@ func TestWindowsVmon(t *testing.T) {
 		t.Logf("an in %v: %v %v %v, echter Monitor %v", time.Since(b), l, c, err, realMonitor())
 		if len(l) != 1 || l[0].W != m.W || l[0].H != m.H {
 			t.Error("nicht der einzige oder falsche Auflösung")
+		}
+		if c.Hz != 2*m.Hz {
+			t.Errorf("%d Hz statt %d", c.Hz, 2*m.Hz)
 		}
 		for _, codec := range []byte{codecH264} {
 			s, err := newGameSource(gameWish{Codecs: codec}, "")

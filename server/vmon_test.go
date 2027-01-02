@@ -48,6 +48,9 @@ func TestVmonHold(t *testing.T) {
 	if v.active() || len(listMonitors()) != 2 {
 		t.Fatal("noch an")
 	}
+	if x, y := vmonFast(dispMode{3840, 1600, 75}), vmonFast(dispMode{1920, 1080, 144}); x.Hz != 150 || y.Hz != 144 {
+		t.Error(x, y)
+	}
 	if c := vmonConfig(m); !strings.Contains(c, "<width>3440</width><height>1440</height><refresh_rate>120<") {
 		t.Fatal(c)
 	}

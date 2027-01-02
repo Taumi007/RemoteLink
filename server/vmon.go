@@ -117,12 +117,21 @@ func (v *vmonHub) free(owner any, wait bool) {
 
 func (v *vmonHub) active() bool { v.mu.Lock(); defer v.mu.Unlock(); return v.on }
 
+// vmonFast: Der virtuelle Monitor läuft doppelt so schnell, wie drüben angezeigt wird. Bei gleicher Bildrate gehen zwei Uhren
+// nie ganz gleich, und jedes Mal, wenn sie sich überholen, fehlt ein Bild. Aus doppelt so vielen lässt sich gleichmäßig auswählen.
+func vmonFast(m dispMode) dispMode {
+	if m.Hz*2 <= 240 {
+		m.Hz *= 2
+	}
+	return m
+}
+
 // vmonConfig ist die Einstellungsdatei des Treibers: die gewünschte Auflösung und ein paar übliche.
 func vmonConfig(m dispMode) string {
 	var b strings.Builder
 	b.WriteString("<?xml version='1.0' encoding='utf-8'?>\n<vdd_settings>\n<monitors><count>1</count></monitors>\n<gpu><friendlyname>default</friendlyname></gpu>\n<resolutions>\n")
 	seen := map[dispMode]bool{}
-	for _, x := range []dispMode{m, {m.W, m.H, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}, {1280, 720, 60}} {
+	for _, x := range []dispMode{vmonFast(m), m, {m.W, m.H, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}, {1280, 720, 60}} {
 		if !seen[x] {
 			seen[x] = true
 			fmt.Fprintf(&b, "<resolution><width>%d</width><height>%d</height><refresh_rate>%d</refresh_rate></resolution>\n", x.W, x.H, x.Hz)
