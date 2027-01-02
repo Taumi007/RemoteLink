@@ -188,7 +188,8 @@ let vmonSaid = false; function drawVmon(v) {
 function toggleVmon(on) { toast(on ? 'Virtueller Monitor wird eingeschaltet …' : 'Virtueller Monitor wird ausgeschaltet …', 4000); call('vmon', on).catch(fail); }
 function toggleFit() { const b = resolve(I.profiles.list, I.profiles.std, { profile: I.conn.profile }); setPic({ tune: diff(b, { ...pic(), fit: !pic().fit }) }); }
 const setPic = (o) => { noVideo = 0; gameOff = ''; macSaid = ''; opt(o); applyPic(); rfb?.focus(); };
-async function gameWish() { const p = pic(); return { codecs: mask(p.video, await codecs(), noVideo), height: p.height, fps: p.fps, kbit: p.kbit, quality: p.quality, monitor }; }
+// Höchstens so viele Bilder, wie der Bildschirm hier zeigen kann: Mehr würde nur Encoder und Decoder beschäftigen
+async function gameWish() { const p = pic(); const here = await call('here-hz').catch(() => 0); return { codecs: mask(p.video, await codecs(), noVideo), height: p.height, fps: here ? Math.min(p.fps || here, here) : p.fps, kbit: p.kbit, quality: p.quality, monitor }; }
 let warned = ''; function gameInfo(i) {
   const p = pic(); const old = /^raw/.test(p.video) && i.codec < 4; const t = old ? (links.raw ? 'Unkomprimiert geht hier nicht, darum läuft das Spiel als Video.' : 'Unkomprimiert braucht am anderen PC RemoteLink 1.14. Bis dahin läuft das Spiel als Video.') : tight(i.need, i.links); if (t && t !== warned) toast(t, 10000); warned = t;
 }
@@ -217,9 +218,9 @@ async function measureAfter(box, o, d, here) {
 async function analyse() {
   if (bench) return; const list = el('div', { class: 'bres' }); const d = el('dialog', { class: 'pdlg wide' }, el('form', { method: 'dialog' }, el('h1', {}, 'Analyse'), list, el('div', { class: 'row wrap' }, el('span', { class: 'grow' }), el('button', { class: 'flat' }, 'Schließen')))); document.body.append(d); d.addEventListener('close', () => { d.remove(); if (bench) bench.stop(); bench = null; applyPic(); rfb?.focus(); }); d.showModal();
   const hz = game?.info?.hz; const w = { ...(await gameWish()), codecs: await codecs() | 12 }; links = await call('link').catch(() => links); const say = (t) => list.replaceChildren(el('p', {}, t), el('progress')); const b = new Bench({ wish: w, links, open: (id, x) => call('game-open', id, 'bench', x).catch(fail), close: chanClose, send: chanSend, step: say, done: (err, r) => {
-    if (bench !== b) return; bench = null; if (err) { list.replaceChildren(el('p', { class: 'bad' }, err)); return; } const o = report(r, r.hz || hz); window.benchReport = o;
+    if (bench !== b) return; bench = null; if (err) { list.replaceChildren(el('p', { class: 'bad' }, err)); return; } const both = Math.min(r.hz || hz || 60, r.here || 999); const o = report(r, both); window.benchReport = o;
     const row = el('div', { class: 'row wrap' }, el('button', { type: 'button', onclick: () => call('copy-text', o.text).then(() => toast('Kopiert.', 1500)) }, 'Bericht kopieren')); 
-    const before = { profile: I.conn.profile, tune: I.conn.tune || null }; const inp = el('div'); if (o.best) { setPic({ tune: diff(resolve(I.profiles.list, I.profiles.std, { profile: I.conn.profile }), { ...pic(), ...setting(o.best, r.hz || hz) }) }); o.say.push('Diese Einstellung ist jetzt für diesen PC aktiv.'); row.append(el('button', { type: 'button', onclick: (e) => { e.target.disabled = true; setPic(before); toast('Die vorherige Einstellung gilt wieder.', 2500); } }, 'Zurück zur vorherigen')); measureAfter(inp, o, d, r.here); }
+    const before = { profile: I.conn.profile, tune: I.conn.tune || null }; const inp = el('div'); if (o.best) { setPic({ tune: diff(resolve(I.profiles.list, I.profiles.std, { profile: I.conn.profile }), { ...pic(), ...setting(o.best, both) }) }); o.say.push('Diese Einstellung ist jetzt für diesen PC aktiv.'); row.append(el('button', { type: 'button', onclick: (e) => { e.target.disabled = true; setPic(before); toast('Die vorherige Einstellung gilt wieder.', 2500); } }, 'Zurück zur vorherigen')); measureAfter(inp, o, d, r.here); }
     list.replaceChildren(...o.say.map((t) => el('p', {}, t)), inp, el('table', {}, ...o.lines.map(([k, v]) => el('tr', {}, el('th', {}, k), el('td', {}, v)))), el('table', {}, el('tr', {}, ...['Art', 'Kodieren dort', 'Darstellen hier', 'Verzögerung', 'Bedarf', 'Ergebnis'].map((t) => el('th', {}, t))), ...o.table.map((t) => el('tr', { title: t[6], class: t[0][0] === '★' ? 'best' : '' }, ...t.slice(0, 6).map((x) => el('td', {}, x))))), row);
   } }); bench = b; playGame();
 }
@@ -271,7 +272,7 @@ async function tv() {
 // --- Vollbild ---
 // Ins Vollbild führen zwei Wege: unser Knopf und der des Systems (am Mac der grüne). Die Leiste muss in beiden Fällen weichen.
 let winFull = false; const isFull = () => !!document.fullscreenElement || winFull; let wasFull = false;
-async function full() { if (document.fullscreenElement) { await document.exitFullscreen(); return; } if (winFull) { await call('full-off'); return; } await document.documentElement.requestFullscreen(); try { await navigator.keyboard?.lock(); } catch { /* nicht unterstützt */ } rfb?.focus(); }
+async function full() { if (I.platform === 'darwin') { await call('full-mac'); rfb?.focus(); return; } if (document.fullscreenElement) { await document.exitFullscreen(); return; } if (winFull) { await call('full-off'); return; } await document.documentElement.requestFullscreen(); try { await navigator.keyboard?.lock(); } catch { /* nicht unterstützt */ } rfb?.focus(); }
 function drawFull() {
   const f = isFull(); if (f === wasFull) return; wasFull = f; document.body.classList.toggle('full', f); $('#bar').classList.remove('show'); $('#fulls').textContent = f ? 'Vollbild beenden' : 'Vollbild'; if (!f) { navigator.keyboard?.unlock?.(); return; }
   if ($('#bar').contains(document.activeElement)) { document.activeElement.blur(); rfb?.focus(); } toast(`Leiste: Maus an den ${side() ? 'linken' : 'oberen'} Rand. Beenden: Strg+Alt+Enter.`, 3500);
