@@ -98,7 +98,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && npm run dist:mac && node test/macbild.js mac/bin/remotelink-bild /tmp/probe && node test/mac-nativ.js && npx electron test/mac-voll.js && npx electron test/mac-maus.js && ls -l ../dist/mac*/RemoteLink.app/Contents/Resources/remotelink-bild
+      - run: npm ci && npm run dist:mac && node test/macbild.js mac/bin/remotelink-bild /tmp/probe && node test/mac-nativ.js && npx electron test/mac-voll.js && npx electron test/mac-maus.js && node test/mac-seiten.js && ls -l ../dist/mac*/RemoteLink.app/Contents/Resources/remotelink-bild
       - name: Bildschirmfreigabe durch SSH
         run: |
           sudo launchctl enable system/com.apple.screensharing; sudo launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.screensharing.plist || true
