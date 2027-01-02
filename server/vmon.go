@@ -147,7 +147,7 @@ func vmonConfig(m dispMode) string {
 	var b strings.Builder
 	b.WriteString("<?xml version='1.0' encoding='utf-8'?>\n<vdd_settings>\n<monitors><count>1</count></monitors>\n<gpu><friendlyname>default</friendlyname></gpu>\n<resolutions>\n")
 	seen := map[dispMode]bool{}
-	for _, x := range []dispMode{vmonFast(m), m, {m.W, m.H, 60}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}, {1280, 720, 60}} {
+	for _, x := range []dispMode{vmonFast(m), m, {m.W, m.H, 60}, {m.W, m.H, 75}, {1920, 1080, 60}, {2560, 1440, 60}, {3840, 2160, 60}, {1280, 720, 60}} {
 		if !seen[x] {
 			seen[x] = true
 			fmt.Fprintf(&b, "<resolution><width>%d</width><height>%d</height><refresh_rate>%d</refresh_rate></resolution>\n", x.W, x.H, x.Hz)

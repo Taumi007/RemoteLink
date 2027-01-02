@@ -21,7 +21,7 @@ export function form(p, change = () => {}, at = null) {
   const quality = sel(p.quality >= 8 ? 9 : p.quality <= 4 ? 3 : 7, [[9, 'Beste'], [7, 'Ausgewogen'], [3, 'Sparsam']]);
   const video = sel(p.video, [['auto', 'Automatisch'], ['h265', 'H.265 (bessere Qualität bei gleicher Datenmenge)'], ['h264', 'H.264 (läuft überall)'], ['off', 'Nur Einzelbilder'], ['raw12', 'Unkomprimiert, halbe Farbauflösung (braucht viel Leitung)'], ['raw', 'Unkomprimiert, volle Farben (braucht sehr viel Leitung)']]);
   const height = sel(p.height, [[0, 'Wie der Monitor dort'], [2160, '2160p (4K)'], [1440, '1440p'], [1080, '1080p'], [900, '900p'], [720, '720p']]);
-  const fps = sel(p.fps, [[0, 'Wie der Monitor dort'], [30, '30'], [60, '60'], [90, '90'], [120, '120'], [144, '144'], [165, '165'], [240, '240']]);
+  const fps = sel(p.fps, [[0, 'Wie der Monitor hier'], [30, '30'], [60, '60'], [75, '75'], [90, '90'], [120, '120'], [144, '144'], [165, '165'], [240, '240']]);
   const kbit = el('input', { type: 'number', min: 0, max: 2000, step: 1, value: p.kbit ? p.kbit / 1000 : '', placeholder: 'automatisch' });
   const game = el('div', { class: 'two half' }, field('Auflösung', height), field('Bilder pro Sekunde', fps), field('Datenrate in Mbit/s', kbit, 'Leer: wird berechnet und bei Stau gesenkt. Höchstens 2000; was die Grafikkarte nicht schafft, wird verringert'));
   const fit = el('input', { type: 'checkbox', checked: !!p.fit });

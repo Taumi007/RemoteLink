@@ -43,7 +43,7 @@ export function advice(r) {
   return good.filter((c) => c.codec === best.codec && c.h === best.h && c.kbit && c.kbit / 1000 <= r.mbit * 0.5 && c.lat <= best.lat + 1).reduce((a, b) => (b.kbit > (a.kbit || 0) ? b : a), best);
 }
 // Die Einstellung als Werte für das Bildprofil
-export function setting(b, hz) { const fps = [240, 165, 144, 120, 90, 60, 30].find((x) => x <= b.can) || 30; return { mode: 'game', video: VIDEO[b.codec], height: b.full ? 0 : b.h, fps: hz && b.can >= hz ? 0 : fps, kbit: b.codec < 4 && b.kbit || 0 }; }
+export function setting(b, hz) { const fps = [240, 165, 144, 120, 90, 75, 60, 30].find((x) => x <= b.can) || 30; return { mode: 'game', video: VIDEO[b.codec], height: b.full ? 0 : b.h, fps: hz && b.can >= hz ? 0 : fps, kbit: b.codec < 4 && b.kbit || 0 }; }
 // Ruckler: Bilder, nach denen hier zu lange nichts kam, und wo die Lücke entstand.
 // l: je Bild { shown, out (Uhr dort), at, paint (Uhr hier), still } in ms
 export const CAUSE = { there: 'schon im Spiel oder in Windows dort', enc: 'beim Abholen und Kodieren', net: 'auf dem Weg hierher', here: 'beim Dekodieren und Zeichnen hier' };
