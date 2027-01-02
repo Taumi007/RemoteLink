@@ -1,6 +1,6 @@
 // Spielemodus: ganzes Bild als Video über einen eigenen Kanal, sofort gezeichnet, mit Messwerten je Bild.
 // Die VNC-Verbindung läuft darunter weiter: Tastatur, Zeigerform, absolute Maus. Ihr Bild ruht.
-import { Decoder, COLOR } from './video.js'; import { Pads } from './pads.js'; import { el, toast } from './dom.js'; import { PARTS, CODEC, summary, verdict, advice, rate, speed, tight, inputSummary, hitches, hitchText } from './gamestat.js';
+import { Decoder, COLOR } from './video.js'; import { Pads } from './pads.js'; import { el, toast } from './dom.js'; import { PARTS, CODEC, summary, verdict, advice, rate, speed, tight, inputSummary, hitches, hitchText, Load } from './gamestat.js';
 import { Wheel } from './keymap.js';
 // Die Uhren von Fenster und Hauptprogramm gehen nicht gleich (Schlaf, Uhr nachgestellt): Abstand messen, die schnellste Antwort zählt
 let skew = 0; async function sync() { let best = 1e9; for (let i = 0; i < 9; i++) { const a = now(); const m = await window.api.call('now').catch(() => NaN); const b = now(); if (b - a < best && m) { best = b - a; skew = m - (a + b) / 2; } } return skew; }
@@ -27,25 +27,29 @@ export class Game {
   mk() { this.dec = new Decoder((e) => { const c = this.dec.stats.codec; if (!this.dead && !this.bad(c)) { this.stop(); this.fail(`Dieses Gerät kommt mit dem Video nicht zurecht: ${e.message}`); } }); this.dec.late = (f) => { if (this.dead) f.close(); else this.paint(f, this.dec.stats.w, this.dec.stats.h); }; }
   get stats() { return this.dec.stats; }
   send(d) { if (!this.dead) this.raw(this.id, d instanceof Uint8Array ? d : enc.encode(JSON.stringify(d))); }
-  set(wish, pic) { this.pic = pic; this.send({ op: 'wish', wish }); }
+  // Solange der Kanal noch aufgeht, käme ein neuer Wunsch nicht an
+  set(wish, pic) { this.pic = pic; if (this.info) this.send({ op: 'wish', wish }); else this.later = wish; }
   event(ev, d) {
     if (this.dead) return; if (ev === 'fail') { this.stop(); this.fail(d.message, d.code); } else if (ev === 'close') { this.stop(); this.fail('', 'lost'); } else if (ev === 'clock') this.clock = { ...d, off: d.off - skew }; else if (ev === 'data') { if (d[8] === 1) this.frame(d); else if (d[8] === 0) this.msg(json(d)); }
   }
   msg(m) {
-    if (m.info) { this.info = { ...m.info, kbit: m.info.codec >= 4 ? m.info.need * 1000 : m.kbit, links: { here: this.links?.here || 0, there: m.info.link || 0 } }; this.frames = []; this.flow = []; this.told = false; this.slow = 0; this.onInfo?.(this.info); } else if (m.probe || m.hit || m.probeErr) this.probing?.msg(m); else if (m.stat) { this.stat = m.stat; if (this.info && this.info.codec < 4) this.info.kbit = m.stat.kbit; } else if ('cursor' in m) this.mouse.remote(m.cursor); else if (m.rumble) this.pads.rumble(m.rumble);
+    if (m.info) { this.info = { ...m.info, kbit: m.info.codec >= 4 ? m.info.need * 1000 : m.kbit, links: { here: this.links?.here || 0, there: m.info.link || 0 } }; this.frames = []; this.flow = []; this.told = false; this.slow = 0; this.load = new Load(); this.least = null; this.count = 0; this.onInfo?.(this.info); if (this.later) { this.send({ op: 'wish', wish: this.later }); this.later = null; } } else if (m.probe || m.hit || m.probeErr) this.probing?.msg(m); else if (m.stat) { this.stat = m.stat; if (this.info && this.info.codec < 4) this.info.kbit = m.stat.kbit; } else if ('cursor' in m) this.mouse.remote(m.cursor); else if (m.rumble) this.pads.rumble(m.rumble);
     else if (m.pad) this.pad(m.pad); else if (m.error) { this.stop(); this.fail(`Der Spielemodus ist dort nicht möglich: ${m.error}`); }
   }
   pad(why) { if (why !== 'treiber') this.note(`Controller: ${why}`); else this.onDriver?.(); }
   frame(d) {
-    const t = now(); const f = head(d); if (!this.got++) this.first = t; this.dec.stats.hw = f.hw; if (f.codec >= 4) { this.rawFrame(f, t); return; } const p = this.dec.decode(f.data, f.codec, f.key, f.fresh, f.w, f.h); const late = this.dec.queue > 3; // nur was der Decoder noch gar nicht angefasst hat; Zurückgehaltenes braucht Nachschub
+    const t = now(); const f = head(d); if (!this.got++) this.first = t; this.dec.stats.hw = f.hw; if (f.codec >= 4) { this.rawFrame(f, t); return; } const late = this.behind(f.fresh) || this.dec.queue > 3; const p = this.dec.decode(f.data, f.codec, f.key, f.fresh, f.w, f.h);
     const ack = () => this.send({ op: 'ack' });
     if (!p) { ack(); if (!this.dead && !f.key) this.send({ op: 'key' }); return; } if (!late) ack();
     p.promise.then(() => {
       if (late) ack(); if (this.dead || !p.frame) { p.frame?.close(); return; } const t2 = now();
-      const t3 = this.paint(p.frame, f.w, f.h, { f, t, t2 }); this.held(t2 - t, f.still); this.pace(f, t3); if (f.still || !this.clock) return;
+      const t3 = this.paint(p.frame, f.w, f.h, { f, t, t2 }); this.held(t2 - t, f.still); const a = f.still ? '' : this.load?.add(t2 - t, this.info?.fps || 60, this.least || 0, t2); if (a) this.send({ op: a }); this.pace(f, t3); if (f.still || !this.clock) return;
       const srv = f.out + this.clock.off; this.frames.push({ wait: f.wait, conv: f.conv, enc: f.enc, net: Math.max(0, f.at - srv), ipc: Math.max(0, t - f.at), dec: t2 - t, draw: t3 - t2 }); if (this.frames.length > 400) this.frames.shift();
     });
   }
+  // Liegt noch ein Bild unfertig im Decoder, wird dieses erst bestätigt, wenn es fertig ist: So schickt der Server nicht schneller,
+  // als hier dekodiert wird. Manche Decoder behalten immer ein Bild, bis das nächste kommt. Das zählt nicht.
+  behind(fresh) { if (fresh) { this.least = null; this.count = 0; } const n = this.dec.wait.length; if (++this.count > 5) this.least = Math.min(this.least ?? n, n, 2); return this.count > 5 && n > this.least; }
   // Gibt der Decoder ein Bild erst mit dem nächsten her, soll der Server schneller eines nachschieben
   held(ms, still) { if (still || this.told) return; this.slow = Math.max(0, (this.slow || 0) + (ms > 30 ? 2 : -1)); if (this.slow >= 6) { this.told = true; this.send({ op: 'hold' }); } }
   pace(f, paint) { this.flow.push({ shown: f.shown, out: f.out, at: f.at, paint, still: f.still }); while (this.flow[0].paint < paint - 20000) this.flow.shift(); }
@@ -121,15 +125,15 @@ class Grab {
 
 // ---- Messwerte einblenden ----
 const title = (i) => `${i.w}×${i.h} · ${CODEC[i.codec]}`;
-export function text(g) {
-  const i = g.info; const s = summary(g.frames); const c = g.live(); return [`RemoteLink Spielemodus: ${title(i)}, höchstens ${i.fps} Bilder/s (Monitor ${i.hz} Hz), ${num(i.kbit / 1000, 0)} Mbit/s ${i.codec >= 4 ? 'höchstens nötig' : 'eingestellt'}`, ...(g.input ? inputText(g.input) : []), `Encoder: ${i.name}; ${i.gpu ? 'bleibt auf der Grafikkarte' : `über den Prozessor (${i.why || 'kein Hardware-Encoder'})`}`,
+export function text(g, set = '') {
+  const i = g.info; const s = summary(g.frames); const c = g.live(); return [`RemoteLink Spielemodus: ${title(i)}, höchstens ${i.fps} Bilder/s (Monitor ${i.hz} Hz), ${num(i.kbit / 1000, 0)} Mbit/s ${i.codec >= 4 ? 'höchstens nötig' : c.top && c.kbit < c.top * 0.9 ? `gerade erlaubt, ${num(c.top / 1000, 0)} eingestellt` : 'eingestellt'}`, ...(set ? [`Einstellung: ${set}`] : []), ...(g.input ? inputText(g.input) : []), `Encoder: ${i.name}; ${i.gpu ? 'bleibt auf der Grafikkarte' : `über den Prozessor (${i.why || 'kein Hardware-Encoder'})`}`,
     `Hier: ${c.fps} Bilder/s, ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s, dort gezeichnet ${c.composed ?? '?'}, ausgelassen ${c.skips ?? 0}${c.lag ? `, Encoder hält ${c.lag} zurück` : ''}`, `Laufzeit hin und zurück: ${num(g.clock?.rtt || 0)} ms`, ...PARTS.map(([k, t]) => `${t}: ${num(s[k])} ms`), `Zusammen: ${num(s.total)} ms (selten bis ${num(s.worst)} ms)`, ...[hitchText(hitches(g.flow, i.fps))].filter(Boolean), ...verdict(s, i, c)].join('\n');
 }
-export function panel(get, { copy, analyse, close, measure }) {
+export function panel(get, { copy, analyse, close, measure, set = () => '' }) {
   const box = el('div', { id: 'gstat' }); let b = null; const row = (t) => { const v = el('b'); const f = el('i'); return { r: el('div', { class: 'gr' }, el('span', {}, t), el('div', { class: 'gb' }, f), v), v, f }; };
   const draw = () => {
     const g = get(); if (!g || !g.info || !g.frames.length) { b = null; box.replaceChildren(el('div', { class: 'dim' }, g ? 'Warte auf bewegte Bilder …' : 'Messwerte gibt es nur im Spielemodus.'), g && el('div', { class: 'dim' }, g.state()), el('div', { class: 'row' }, g && el('button', { class: 'flat', onclick: () => copy(`RemoteLink Spielemodus: ${get()?.state()}`) }, 'Kopieren'), el('button', { class: 'flat', onclick: close }, 'Schließen'))); return; }
-    if (!b) { b = { h: el('b'), sub: el('div', { class: 'dim' }), rows: PARTS.map(([, t]) => row(t)), sum: el('div', { class: 'gsum' }), inp: el('div'), say: el('div') }; box.replaceChildren(b.h, b.sub, ...b.rows.map((x) => x.r), b.sum, b.inp, b.say, el('div', { class: 'row wrap' }, el('button', { class: 'flat', onclick: measure }, 'Eingabe messen'), el('button', { class: 'flat', onclick: () => copy(text(get())) }, 'Kopieren'), el('button', { class: 'flat', onclick: analyse }, 'Analyse …'), el('button', { class: 'flat', onclick: close }, 'Schließen'))); }
+    if (!b) { b = { h: el('b'), sub: el('div', { class: 'dim' }), rows: PARTS.map(([, t]) => row(t)), sum: el('div', { class: 'gsum' }), inp: el('div'), say: el('div') }; box.replaceChildren(b.h, b.sub, ...b.rows.map((x) => x.r), b.sum, b.inp, b.say, el('div', { class: 'row wrap' }, el('button', { class: 'flat', onclick: measure }, 'Eingabe messen'), el('button', { class: 'flat', onclick: () => copy(text(get(), set())) }, 'Kopieren'), el('button', { class: 'flat', onclick: analyse }, 'Analyse …'), el('button', { class: 'flat', onclick: close }, 'Schließen'))); }
     const s = summary(g.frames); const c = g.live(); const i = g.info; b.h.textContent = `${c.fps} Bilder/s · ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s`; b.sub.textContent = `${title(i)} · ${i.gpu ? 'auf der Grafikkarte' : i.hw ? 'Hardware' : 'Prozessor'} · Netz ${num(g.clock?.rtt || 0)} ms`; const top = Math.max(4, ...PARTS.map(([k]) => s[k]));
     PARTS.forEach(([k], n) => { b.rows[n].v.textContent = num(s[k]); b.rows[n].f.style.width = `${s[k] / top * 100}%`; }); b.sum.textContent = `Zusammen ${num(s.total)} ms, selten bis ${num(s.worst)} ms. Dazu kommen Monitor und Maus hier.`; if (b.in !== g.input) { b.in = g.input; b.inp.replaceChildren(...(g.input ? inputText(g.input).slice(0, -1).map((t) => el('p', {}, t)) : [])); } const say = [hitchText(hitches(g.flow, i.fps)), ...verdict(s, i, c)].filter(Boolean); if (b.said !== say.join()) { b.said = say.join(); b.say.replaceChildren(...say.map((t) => el('p', {}, t))); }
   };

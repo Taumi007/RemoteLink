@@ -143,6 +143,9 @@ type gameSession struct {
 	calm  time.Time
 	busy  int
 	busyT time.Time
+	lid   int           // bis hierher, seit die App nicht mehr nachkam
+	lidT  time.Time     // und so lange
+	lidD  time.Duration // jedes Mal länger, damit es nicht ständig neu stockt
 	n     uint32
 	sent  atomic.Int32
 	bytes atomic.Int64
@@ -215,7 +218,7 @@ func (g *gameSession) loop(stop chan struct{}) error {
 		if i.Kbit > 0 {
 			g.top = min(g.top, i.Kbit)
 		}
-		g.rate, g.fps = g.top, i.FPS
+		g.rate, g.fps, g.lid, g.lidD = g.top, i.FPS, 0, 0
 		g.flow.mu.Lock()
 		g.flow.sent, g.flow.max = nil, 0
 		if src.info().Codec >= codecRaw {
@@ -279,7 +282,26 @@ func (g *gameSession) loop(stop chan struct{}) error {
 	}
 }
 
-// gate fragt vor jedem Bild, ob Platz ist, und senkt bei Stau die Datenrate (nur bei „automatisch“).
+// lower senkt die Datenrate. Was dabei zu viel war, wird erst nach einer Weile wieder versucht. Aufruf mit g.mu.
+func (g *gameSession) lower(now time.Time) {
+	r := max(1500, g.rate*7/10)
+	if g.src == nil || r >= g.rate {
+		return
+	}
+	g.lid, g.lidD = r*11/10, min(max(2*g.lidD, time.Minute), 15*time.Minute)
+	g.rate, g.busy, g.calm, g.lidT = r, 0, now, now.Add(g.lidD)
+	g.src.setRate(r)
+}
+
+// limit ist die Datenrate, bis zu der es wieder hinaufgehen darf. Aufruf mit g.mu.
+func (g *gameSession) limit(now time.Time) int {
+	if g.lid > 0 && now.Before(g.lidT) {
+		return min(g.top, g.lid)
+	}
+	return g.top
+}
+
+// gate fragt vor jedem Bild, ob Platz ist, und senkt bei Stau die Datenrate. Eine eingestellte gilt als Höchstwert.
 func (g *gameSession) gate() bool {
 	now := time.Now()
 	ok := g.flow.room(now)
@@ -294,19 +316,16 @@ func (g *gameSession) gate() bool {
 		}
 		g.busyT = now
 		g.skips.Add(1)
-		if g.busy++; g.busy >= 12 && g.wish.Kbit == 0 {
+		if g.busy++; g.busy >= 12 {
 			g.busy, g.calm = 0, now
-			if r := max(1500, g.rate*7/10); r != g.rate {
-				g.rate = r
-				g.src.setRate(r)
-			}
+			g.lower(now)
 		}
 	} else {
 		if g.busy > 0 {
 			g.busy--
 		}
-		if g.rate < g.top && now.Sub(g.calm) > 4*time.Second {
-			g.calm, g.rate = now, min(g.top, g.rate*5/4)
+		if top := g.limit(now); g.rate < top && now.Sub(g.calm) > 4*time.Second {
+			g.calm, g.rate = now, min(top, g.rate*5/4)
 			g.src.setRate(g.rate)
 		}
 	}
@@ -368,13 +387,13 @@ func (g *gameSession) report(stop chan struct{}) {
 		case <-t.C:
 		}
 		g.mu.Lock()
-		src, rate := g.src, g.rate
+		src, rate, top := g.src, g.rate, g.top
 		comp, lag := -1, 0
 		if src != nil {
 			comp, lag = src.composed(), src.behind()
 		}
 		g.mu.Unlock()
-		g.json(map[string]any{"stat": map[string]any{"composed": comp, "lag": lag, "sent": g.sent.Swap(0), "bytes": g.bytes.Swap(0), "skips": g.skips.Swap(0), "kbit": rate}})
+		g.json(map[string]any{"stat": map[string]any{"composed": comp, "lag": lag, "sent": g.sent.Swap(0), "bytes": g.bytes.Swap(0), "skips": g.skips.Swap(0), "kbit": rate, "top": top}})
 	}
 }
 
@@ -467,6 +486,17 @@ func (g *gameSession) reader(may *rights) error {
 			g.mu.Lock()
 			if g.src != nil {
 				g.src.hurry()
+			}
+			g.mu.Unlock()
+		case "slow": // die App kommt mit dem Dekodieren nicht nach
+			g.mu.Lock()
+			g.lower(time.Now())
+			g.mu.Unlock()
+		case "unslow": // daran lag es nicht
+			g.mu.Lock()
+			if g.src != nil && g.rate < g.top {
+				g.rate, g.lid, g.lidD = g.top, 0, 0
+				g.src.setRate(g.rate)
 			}
 			g.mu.Unlock()
 		case "probe-on": // Messfenster für die Eingabe zeigen

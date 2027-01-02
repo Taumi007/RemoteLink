@@ -1,5 +1,5 @@
 // Auswertung der Analyse: Auswahl der besten Einstellung, Warnung bei knapper Leitung
-import assert from 'node:assert'; import { createRequire } from 'node:module'; import { advice, rate, tight, setting, rawNeed, inputSummary, hitches, hitchText } from '../ui/gamestat.js';
+import assert from 'node:assert'; import { createRequire } from 'node:module'; import { advice, rate, tight, setting, rawNeed, inputSummary, hitches, hitchText, Load } from '../ui/gamestat.js';
 const { parseMac } = createRequire(import.meta.url)('../src/linkspeed.js');
 const gpu = { gpu: true, hw: true, fps: 300, ms: 4, dec: 400, bytes: 60000 }; const full = { w: 2560, h: 1440, full: true };
 const base = { hz: 120, mbit: 9000, links: { here: 10000, there: 10000 } }; const raw = (c, dec, show) => ({ ...full, codec: c, cpu: true, fps: dec, dec, ms: 2, show, bytes: 2560 * 1440 * (c === 4 ? 4 : 1.5) });
@@ -12,4 +12,8 @@ assert.equal(parseMac('\tmedia: autoselect (10Gbase-T <full-duplex,flow-control>
 const s = inputSummary([{ way: 1, app: 1, back: 8, total: 10 }, { way: 1, app: 1, back: 18, total: 20 }], 1); assert.equal(s.total, 15); assert.equal(s.lost, 1); {
   const l = Array.from({ length: 400 }, (_, i) => ({ shown: i * 13, out: i * 13 + 8, at: i * 13 + 9, paint: i * 13 + 15, still: false })); const fl = (k, n) => { for (let i = n; i < 400; i++) for (const x of k) l[i][x] += 20; };
   assert.equal(hitches(l, 75).n, 0); assert.match(hitchText(hitches(l, 75)), /keine/); fl(['shown', 'out', 'at', 'paint'], 100); fl(['out', 'at', 'paint'], 150); fl(['at', 'paint'], 200); fl(['paint'], 250); const h = hitches(l, 75); assert.deepEqual([h.n, h.there, h.enc, h.net, h.here], [4, 1, 1, 1, 1]); assert(Math.abs(h.every - 0.67) < 0.02); assert.match(hitchText(h), /4, im Schnitt alle 0,7 s/);
-} assert.equal(s.show, undefined); { const p = inputSummary([{ total: 9, rep: 0, show: 3, enc: 2, net: 1, dec: 2, draw: 1 }, { total: 70, rep: 1 }]); assert.equal(p.rep, 1); assert.equal(p.show, 3); assert.equal(p.dec, 2); } console.log('ok Auswertung der Analyse');
+} assert.equal(s.show, undefined); { const p = inputSummary([{ total: 9, rep: 0, show: 3, enc: 2, net: 1, dec: 2, draw: 1 }, { total: 70, rep: 1 }]); assert.equal(p.rep, 1); assert.equal(p.show, 3); assert.equal(p.dec, 2); } {
+  const run = (f, held = 0, fps = 60) => { const L = new Load(); const o = []; let k = 1; for (let i = 0; i < 900; i++) { const a = L.add(f(k), fps, held, i * 16); if (a) { o.push(a); k = a === 'slow' ? k * 0.7 : 1; } } return o; };
+  assert.deepEqual(run(() => 6), []); assert.deepEqual(run((k) => 60 * k), ['slow', 'slow', 'slow'], 'weniger Datenrate hilft'); assert.deepEqual(run(() => 60), ['slow', 'slow', 'slow', 'slow', 'unslow'], 'hilft nicht, also zurück'); assert.deepEqual(run(() => 23, 1), [], 'hält nur ein Bild zurück');
+  b = advice({ ...base, cases: [...cases, { ...gpu, ...full, codec: 2, kbit: 1000000, bytes: 300000 }] }); assert.equal(b.kbit, 300000, 'nie mehr als 300 Mbit/s');
+} console.log('ok Auswertung der Analyse');

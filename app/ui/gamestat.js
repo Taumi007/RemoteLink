@@ -15,14 +15,25 @@ export function tight(need, { here = 0, there = 0 } = {}) {
   const l = [here, there].filter((x) => x > 0); if (!l.length || !need) return ''; const link = Math.min(...l); if (need <= link * 0.8) return ''; const who = here === there ? 'Die Netzwerkkarten schaffen' : link === there ? 'Die Netzwerkkarte des anderen PCs schafft' : 'Die Netzwerkkarte hier schafft';
   return `Achtung: ${who} nur ${speed(link)}. ${need > link * 0.95 ? 'Das reicht nicht, es werden Bilder ausfallen.' : 'Das ist zu knapp, andere Übertragungen würden stören.'} Weniger Bilder, kleinere Auflösung oder ein Codec helfen.`;
 }
+// Kommt der Decoder hier nicht nach? Bei hoher Datenrate hat er mit jedem Bild mehr zu tun, dann hilft nur weniger davon.
+// add() sagt, was der Server tun soll: 'slow' senken, 'unslow' zurück, weil es nichts gebracht hat, sonst ''.
+export class Load {
+  constructor() { this.l = []; this.cuts = 0; this.from = 0; this.calm = 0; this.hush = 0; this.off = false; }
+  add(ms, fps, held, t) {
+    if (this.off || t < this.hush) return ''; this.l.push(ms); if (this.l.length < 15) return ''; const mid = quant(this.l, 0.5); this.l = []; this.calm ||= t;
+    if (mid <= Math.max(22, (1.4 + held) * 1000 / fps)) { if (t - this.calm > 5000) this.cuts = 0; return ''; } this.calm = t; this.hush = t + 1200; // erst wirken lassen
+    if (!this.cuts) this.from = mid; if (this.cuts >= 4 && mid > this.from * 0.8) { this.off = true; return 'unslow'; } this.cuts++; return 'slow';
+  }
+}
 // s: Mittelwerte, i: Angaben des Servers, c: { composed, sent, skips, fps } je Sekunde. Liefert Sätze, wichtigster zuerst.
 export function verdict(s, i, c) {
   const out = []; const warn = tight(i.need, i.links); if (warn) out.push(warn); const raw = i.codec >= 4; const frame = 1000 / i.fps; const ms = (x) => `${x.toLocaleString('de-AT', { maximumFractionDigits: 1 })} ms`;
   if (!i.hw) out.push('Dort kodiert der Prozessor, nicht die Grafikkarte. Das ist die größte Bremse.'); else if (!i.gpu && !raw) out.push('Das Bild läuft dort über den Prozessor statt nur über die Grafikkarte. Das kostet Zeit.');
-  if (s.dec > frame * 0.95) out.push(`Dieses Gerät dekodiert zu langsam (${ms(s.dec)} je Bild). Kleinere Auflösung, weniger Bilder oder den anderen Codec probieren.`);
+  if (s.dec > frame * 0.95) out.push(`Dieses Gerät dekodiert zu langsam (${ms(s.dec)} je Bild). Kleinere Datenrate oder Auflösung, weniger Bilder oder den anderen Codec probieren.`);
   else if (s.conv + s.enc > frame * 0.95) out.push(`${raw ? 'Das Umrechnen' : 'Der Encoder'} dort ist am Anschlag (${ms(s.conv + s.enc)} je Bild). Kleinere Auflösung oder weniger Bilder pro Sekunde probieren.`);
   else if (c.skips > i.fps * 0.1) out.push('Es stauen sich Bilder auf dem Weg hierher. Kleinere Datenrate oder Kabel statt WLAN probieren.');
   else if (c.composed >= 0 && c.composed < i.fps * 0.85 && c.composed > 5) out.push(`Der PC dort zeichnet selbst nur ${c.composed} Bilder/s. Die Übertragung hält mit, mehr müsste vom Spiel oder vom Monitor kommen (${i.hz} Hz).`);
+  if (!raw && c.top && c.kbit < c.top * 0.9) out.push(`Die Datenrate ist von ${speed(c.top / 1000)} auf ${speed(c.kbit / 1000)} gesenkt, weil sonst Bilder warten müssten.`);
   if (s.netBad > s.netMid + 15) out.push('Die Leitung stockt immer wieder kurz. Das ist typisch für WLAN.');
   if (!out.length) { const [k, t] = PARTS.reduce((a, b) => (s[b[0]] > s[a[0]] ? b : a)); out.push(s[k] < 2 ? 'Alles im grünen Bereich, kein Engpass.' : `Kein Engpass. Am meisten Zeit braucht „${t}“ (${ms(s[k])}).`); } return out;
 }
@@ -36,11 +47,12 @@ export function rate(r) {
     if (o.need > cap * 0.8) o.bad = 'zu viel für die Leitung'; else if (!c.gpu && !raw && gpu.has(c.codec)) o.bad = 'nur zum Vergleich'; return o;
   });
 }
-// Beste Einstellung: zuerst volle Auflösung und Bildrate, dann wenig Verzögerung, dann mehr Datenrate
+// Beste Einstellung: zuerst volle Auflösung und Bildrate, dann wenig Verzögerung, dann mehr Datenrate.
+// Über 300 Mbit/s ist nichts mehr zu sehen, ein Spiel füllt sie aber aus, anders als das Messbild, und dann kommt der Decoder nicht nach.
 export function advice(r) {
   const hz = r.hz || 60; const l = rate(r).filter((c) => !c.bad); if (!l.length) return null; const score = (c) => Math.min(c.can, hz) * Math.sqrt(c.w * c.h); const top = Math.max(...l.map(score)); const good = l.filter((c) => score(c) >= top * 0.97);
   const base = good.filter((c) => !c.kbit); const best = (base.length ? base : good).reduce((a, b) => (b.lat < a.lat - 0.3 || (Math.abs(b.lat - a.lat) <= 0.3 && b.codec !== 1 && a.codec === 1) ? b : a)); if (best.codec >= 4) return best;
-  return good.filter((c) => c.codec === best.codec && c.h === best.h && c.kbit && c.kbit / 1000 <= r.mbit * 0.5 && c.lat <= best.lat + 1).reduce((a, b) => (b.kbit > (a.kbit || 0) ? b : a), best);
+  return good.filter((c) => c.codec === best.codec && c.h === best.h && c.kbit && c.kbit <= 300000 && c.kbit / 1000 <= r.mbit * 0.5 && c.lat <= best.lat + 1).reduce((a, b) => (b.kbit > (a.kbit || 0) ? b : a), best);
 }
 // Die Einstellung als Werte für das Bildprofil
 export function setting(b, hz) { const fps = [240, 165, 144, 120, 90, 75, 60, 30].find((x) => x <= b.can) || 30; return { mode: 'game', video: VIDEO[b.codec], height: b.full ? 0 : b.h, fps: hz && b.can >= hz ? 0 : fps, kbit: b.codec < 4 && b.kbit || 0 }; }
