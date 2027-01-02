@@ -40,6 +40,7 @@ function openWindow(s, monitor) {
   });
   // Maustreiber am Mac melden „Zurück“ und „Vor“ oft als Wischgeste
   w.on('swipe', (_, dir) => w.webContents.send('session', 'swipe', dir));
+  for (const on of [true, false]) w.on(on ? 'enter-full-screen' : 'leave-full-screen', () => w.webContents.send('session', 'win-full', on));
   w.on('page-title-updated', (e) => e.preventDefault());
   w.loadURL('app://ui/session.html');
 }
@@ -164,7 +165,7 @@ S('chan-open', ({ session: s, win }, id, monitor) => { s.openChan(win, id, monit
 S('video-open', ({ session: s, win }, id, w) => { const n = (v) => (Number.isFinite(v) ? v : 0); if (s.conn.type === 'mac' && s.conn.ssh) s.openVideo(win, String(id), { x: n(w.x), y: n(w.y), w: n(w.w), h: n(w.h), codecs: n(w.codecs) & 3, ...(w.kbit ? { kbit: n(w.kbit) } : {}) }); });
 S('audio-open', ({ session: s, win }, id, o) => { if (s.own || (s.conn.type === 'mac' && s.conn.ssh)) s.openAudio(win, String(id), { mute: !!o.mute, low: !!o.low, auto: !!o.auto }); });
 const gameWish = (w) => ({ codecs: w.codecs & 15, monitor: String(w.monitor || '').slice(0, 64), ...Object.fromEntries(['height', 'fps', 'kbit', 'quality'].map((k) => [k, Number.isFinite(w[k]) ? Math.round(w[k]) : 0])) });
-S('link', ({ session: s }) => s.links()); S('now', () => clock());
+S('link', ({ session: s }) => s.links()); S('now', () => clock()); S('full-off', ({ win }) => win.setFullScreen(false));
 S('game-open', ({ session: s, win }, id, type, w) => { if (s.own) s.openGame(win, String(id), type === 'bench' ? 'bench' : 'game', gameWish(w)); });
 S('pad-driver', async ({ session: s, win }) => {
   const r = await dialog.showMessageBox(win, { type: 'question', message: 'Controller-Treiber am anderen PC installieren?', detail: 'Damit Spiele dort deinen Controller sehen, braucht Windows einen virtuellen Controller. Den liefert der freie Treiber ViGEmBus 1.22.0 von Nefarius. Er ist signiert und verbreitet, wird aber nicht mehr weiterentwickelt.\n\nDer andere PC lädt ihn direkt von GitHub, prüft ihn und installiert ihn. Entfernen kannst du ihn dort in den Windows-Einstellungen unter „Apps“.', buttons: ['Installieren', 'Abbrechen'], defaultId: 0, cancelId: 1, noLink: true });
