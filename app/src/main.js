@@ -128,7 +128,7 @@ H('wake', async (id) => { const c = store.get(id); if (!c.macs || !c.macs.length
 H('settings', (p) => { if (['dark', 'light', 'system'].includes(p.theme)) { store.setSettings({ theme: p.theme }); nativeTheme.themeSource = p.theme; } if (['auto', 'notify', 'off'].includes(p.updates)) store.setSettings({ updates: p.updates });
   for (const k of ['autostart', 'stay', 'beta']) if (typeof p[k] === 'boolean') store.setSettings({ [k]: p[k] }); if ('autostart' in p) { applyAutostart(); features.remember(); } if ('stay' in p) startTray(); return view(); });
 H('features', (p) => { features.set(p); if (features.on('tray')) startTray(); else tray.stop(); applyAutostart(); return view(); });
-H('share-logins', share.logins); H('share-status', share.status); H('share-install', share.install); H('share-configure', share.configure); H('share-update', share.update);
+H('share-logins', share.logins); H('share-pane', (k) => share.pane(String(k))); H('share-status', share.status); H('share-install', share.install); H('share-configure', share.configure); H('share-update', share.update);
 H('share-uninstall', async () => { const r = await dialog.showMessageBox(home, { type: 'question', message: 'Freigabe von diesem PC entfernen?', detail: 'Danach kann niemand mehr auf diesen PC zugreifen, bis du sie wieder einrichtest.', buttons: ['Entfernen', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true }); if (r.response === 0) await share.uninstall(); });
 H('update-state', () => updater.get()); H('update-check', () => updater.check()); H('update-install', () => updater.install());
 H('update-restart', async () => {

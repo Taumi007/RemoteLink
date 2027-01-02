@@ -133,11 +133,11 @@ class Session {
       let s;
       if (this.own) { await this.auth(); if (dead()) return; const r = await this.reach(() => A.open(this.target(), 'screen', { monitor: monitor || '' })); this.learn(r.info); s = r.f.release(); } else s = await this.vnc();
       if (this.chans.get(id) !== c || dead()) { s.destroy(); return; }
-      c.sock = s; send('open');
+      c.sock = s; this.worked = true; send('open');
       s.on('data', (d) => { if (!dead()) send('data', d); }); s.on('error', () => {}); s.on('close', () => { this.chans.delete(id); send('close'); });
       s.resume();
       this.side().catch((e) => { if (!this.own) this.emit('notice', `Dateien/Zwischenablage: ${e.message}`); });
-    } catch (e) { this.chans.delete(id); send('fail', { code: e.code, auth: !!e.auth, message: net.explain(e, this.conn) }); }
+    } catch (e) { this.chans.delete(id); send('fail', { code: e.code, auth: !!e.auth, message: this.worked ? net.explain(e, this.conn) : (await net.why(e, this.conn)).hint }); /* genauer nachsehen nur, wenn es noch nie geklappt hat */ }
   }
   // Beim Mac läuft auch das VNC durch SSH: Apples Bildschirmfreigabe schützt sonst nur die Anmeldung
   async vnc() {

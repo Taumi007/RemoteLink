@@ -84,7 +84,9 @@ Systemeinstellungen → Allgemein → Teilen:
 - **Bildschirmfreigabe** einschalten, unter (i) deinen Benutzer erlauben.
 - **Entfernte Anmeldung** einschalten (für Dateien, Zwischenablage und Monitorliste).
 
-In RemoteLink den Kurznamen des Benutzers verwenden, also den Namen des Benutzerordners.
+Beides zeigt RemoteLink am Mac auch unter „Dieser Mac“ an und öffnet von dort die richtige Seite (ab 1.18.4).
+
+Am anderen Gerät die Verbindung mit der Art „Mac“ anlegen, nicht „Windows-PC“. In RemoteLink den Kurznamen des Benutzers verwenden, also den Namen des Benutzerordners.
 
 ## RemoteLink auf dem Mac verwenden
 1. ZIP öffnen (`arm64` für Macs mit M-Chip, `x64` für Intel) und das Programm in „Programme“ ziehen.

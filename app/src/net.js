@@ -52,12 +52,23 @@ async function rfbProbe(host, port) {
   } finally { s.destroy(); }
 }
 
+// Antwortet am gefragten Port niemand, ist die Verbindung oft mit der falschen Art angelegt. Dann sagen, was dort wirklich läuft.
+// is: die richtige Art, wenn sie feststeht
+async function why(e, c, vnc = 5900, own = A.DEFAULT_PORT) {
+  const hint = explain(e, c); if (!e || !['ECONNREFUSED', 'ETIMEDOUT'].includes(e.code)) return { hint };
+  const soon = (p) => Promise.race([p.catch(() => null), new Promise((r) => setTimeout(r, 2500, null))]); const p = portOf(c);
+  const [types, pc] = await Promise.all([c.type === 'windows' || p !== vnc ? soon(rfbProbe(c.host, vnc)) : null, c.type !== 'windows' ? soon(A.peek(c.host, own, 2500)) : null]);
+  if (types && types.includes(30)) return c.type === 'mac' ? { hint: `Der Mac antwortet auf Port ${vnc}, eingetragen ist aber ${p}. Bitte das Feld „Port“ leeren.`, is: 'mac' } : { hint: `Das ist ein Mac, die Verbindung ist aber als „${c.type === 'windows' ? 'Windows-PC' : 'Anderer VNC-Server'}“ angelegt. Bitte beim Bearbeiten die Art auf „Mac“ stellen und Benutzername und Passwort des Mac eintragen.`, is: 'mac' };
+  if (pc) return { hint: 'Das ist ein Windows-PC mit RemoteLink, die Verbindung ist aber anders angelegt. Bitte beim Bearbeiten die Art auf „Windows-PC“ stellen.', is: 'windows' };
+  return { hint: c.type === 'windows' ? `${hint} Ist es ein Mac, beim Bearbeiten die Art auf „Mac“ stellen.` : hint };
+}
+
 async function diagnose(c, password, sshTest) {
   const steps = []; const add = (label, ok, hint) => { steps.push({ label, ok, hint }); return ok; };
   try {
     if (!net.isIP(c.host)) { const r = await dns.lookup(c.host); add(`Name gefunden (${r.address})`, true); }
   } catch (e) { add('Name im Netzwerk finden', false, explain(e, c)); return steps; }
-  try { (await tcp(c.host, portOf(c))).destroy(); add(`Gerät erreichbar (Port ${portOf(c)})`, true); } catch (e) { add('Gerät erreichen', false, explain(e, c)); return steps; }
+  try { (await tcp(c.host, portOf(c))).destroy(); add(`Gerät erreichbar (Port ${portOf(c)})`, true); } catch (e) { const w = await why(e, c); add('Gerät erreichen', false, w.hint); steps[steps.length - 1].is = w.is; return steps; }
   if (c.type === 'windows') {
     try { const t = await A.open({ host: c.host, port: portOf(c), password, fp: c.fp }, 'test'); t.sock.destroy(); add('Passwort stimmt, Verbindung verschlüsselt', true); add(`${t.info.monitors.length} Monitor(e) gefunden`, true); } catch (e) { add('Anmeldung', false, explain(e, c)); }
     return steps;
@@ -122,4 +133,4 @@ function wake(macs) {
   });
 }
 
-module.exports = { explain, tcp, diagnose, discover, wake, portOf, addresses: () => v4().map((i) => ({ address: i.address, name: Object.entries(os.networkInterfaces()).find(([, l]) => l.some((x) => x.address === i.address))[0] })) };
+module.exports = { explain, why, tcp, diagnose, discover, wake, portOf, addresses: () => v4().map((i) => ({ address: i.address, name: Object.entries(os.networkInterfaces()).find(([, l]) => l.some((x) => x.address === i.address))[0] })) };

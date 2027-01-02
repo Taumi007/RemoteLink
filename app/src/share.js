@@ -11,6 +11,9 @@ const psq = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 async function status() {
   const base = { supported: process.platform === 'win32', name: os.hostname(), addresses: net.addresses(), port: store.settings().serverPort };
+  if (process.platform === 'darwin' || (process.env.REMOTELINK_TEST_MAC && !app.isPackaged)) { // Am Mac gibt Apples Bildschirmfreigabe den Bildschirm her
+    const on = (p) => net.tcp('127.0.0.1', p, 1500).then((s) => { s.destroy(); return true; }, () => false); const [screen, ssh] = await Promise.all([on(5900), on(22)]); base.mac = { screen, ssh, user: os.userInfo().username };
+  }
   if (!base.supported) return base;
   const r = await run(sys('sc.exe'), ['query', 'RemoteLink']);
   base.installed = r.code === 0; base.running = /\bRUNNING\b/.test(r.out);
@@ -21,6 +24,10 @@ async function status() {
   }
   return base;
 }
+
+// Öffnet am Mac die passende Seite der Systemeinstellungen
+const PANE = { screen: 'com.apple.Sharing-Settings.extension?Services_ScreenSharing', ssh: 'com.apple.Sharing-Settings.extension?Services_RemoteLogin', video: 'com.apple.preference.security?Privacy_ScreenCapture' };
+async function pane(k) { if (process.platform === 'darwin' && Object.hasOwn(PANE, k)) await require('electron').shell.openExternal(`x-apple.systempreferences:${PANE[k]}`); }
 
 async function elevated(args) {
   const result = path.join(os.tmpdir(), `remotelink-${crypto.randomUUID()}.txt`);
@@ -58,4 +65,4 @@ async function autoUpdate(tries = 0) {
     }
   } catch { again = 10; } finally { busy = false; if (again && tries < 100) setTimeout(() => autoUpdate(tries + 1), again * 60000); }
 }
-module.exports = { exe, busy: () => busy, status, logins, install, configure, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };
+module.exports = { pane, exe, busy: () => busy, status, logins, install, configure, autoUpdate, update: () => elevated(['install', '-']), uninstall: () => elevated(['uninstall', '-']) };
