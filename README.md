@@ -84,7 +84,9 @@ Systemeinstellungen → Allgemein → Teilen:
 - **Bildschirmfreigabe** einschalten, unter (i) deinen Benutzer erlauben.
 - **Entfernte Anmeldung** einschalten (für Dateien, Zwischenablage und Monitorliste).
 
-Beides zeigt RemoteLink am Mac auch unter „Dieser Mac“ an und öffnet von dort die richtige Seite (ab 1.18.4).
+Für Video und Ton zusätzlich Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink. Bis 1.18.3 vergaß macOS diese Erlaubnis bei jedem Update. Steht der Schalter auf „ein“ und die Frage kommt trotzdem, den Eintrag mit „–“ entfernen, mit „+“ neu hinzufügen und RemoteLink neu starten.
+
+Freigabe und Anmeldung zeigt RemoteLink am Mac auch unter „Dieser Mac“ an und öffnet von dort die richtige Seite (ab 1.18.4).
 
 Am anderen Gerät die Verbindung mit der Art „Mac“ anlegen, nicht „Windows-PC“. In RemoteLink den Kurznamen des Benutzers verwenden, also den Namen des Benutzerordners.
 

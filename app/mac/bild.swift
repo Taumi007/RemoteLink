@@ -163,7 +163,7 @@ final class Source: NSObject, SCStreamOutput, SCStreamDelegate {
     guard let id = display(wish) else { fail("mehrere") }
     if !CGPreflightScreenCaptureAccess() {
       CGRequestScreenCaptureAccess()
-      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten.")
+      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten und RemoteLink dort neu starten. Ist es schon eingeschaltet, den Eintrag mit „–“ entfernen und mit „+“ neu hinzufügen.")
     }
     do {
       let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -262,7 +262,7 @@ final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
   func start() async {
     if !CGPreflightScreenCaptureAccess() {
       CGRequestScreenCaptureAccess()
-      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten.")
+      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten und RemoteLink dort neu starten. Ist es schon eingeschaltet, den Eintrag mit „–“ entfernen und mit „+“ neu hinzufügen.")
     }
     do {
       let c = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -357,7 +357,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     guard let id = display(wish) else { fail("Der Bildschirm ist nicht verfügbar.") }
     if !CGPreflightScreenCaptureAccess() {
       CGRequestScreenCaptureAccess()
-      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten.")
+      fail("Am Mac fehlt die Erlaubnis: Systemeinstellungen → Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme → RemoteLink einschalten und RemoteLink dort neu starten. Ist es schon eingeschaltet, den Eintrag mit „–“ entfernen und mit „+“ neu hinzufügen.")
     }
     do {
       let c = try await content()

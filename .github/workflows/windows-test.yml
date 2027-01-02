@@ -110,6 +110,7 @@ jobs:
           for a in arm64 x64; do
             mkdir -p ../m/$a && ditto -xk ../dist/RemoteLink-Mac-*-$a.zip ../m/$a
             codesign --verify --deep --strict ../m/$a/RemoteLink.app
+            codesign -d -r- ../m/$a/RemoteLink.app 2>/dev/null | grep 'designated => identifier "app.remotelink.desktop"'; codesign -d --entitlements - ../m/$a/RemoteLink.app 2>/dev/null | grep -c Key
             dwarfdump --uuid ../m/$a/RemoteLink.app/Contents/MacOS/RemoteLink
           done
           ../m/arm64/RemoteLink.app/Contents/MacOS/RemoteLink & P=$!

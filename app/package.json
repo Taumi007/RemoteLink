@@ -138,7 +138,8 @@
         ]
       }
     ],
-    "afterPack": "build/macuuid.js"
+    "afterPack": "build/macuuid.js",
+    "afterSign": "build/macsign.js"
   },
   "repository": {
     "type": "git",
