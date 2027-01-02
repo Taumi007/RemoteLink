@@ -32,6 +32,9 @@ func TestVmonHold(t *testing.T) {
 	if l := listMonitors(); len(l) != 1 || l[0].W != 3440 {
 		t.Fatal(l)
 	}
+	if a, b, c, d := v.rate(0, 240), v.rate(75, 240), v.rate(0, 60), v.rate(300, 240); a != 120 || b != 75 || c != 60 || d != 240 {
+		t.Fatal(a, b, c, d)
+	}
 	v.free(1, true)
 	time.Sleep(100 * time.Millisecond)
 	if !v.active() {
@@ -47,6 +50,9 @@ func TestVmonHold(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if v.active() || len(listMonitors()) != 2 {
 		t.Fatal("noch an")
+	}
+	if a, b := v.rate(0, 165), v.rate(200, 165); a != 165 || b != 165 {
+		t.Fatal(a, b)
 	}
 	if x, y := vmonFast(dispMode{3840, 1600, 75}), vmonFast(dispMode{1920, 1080, 144}); x.Hz != 150 || y.Hz != 144 {
 		t.Error(x, y)

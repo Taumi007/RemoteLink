@@ -378,9 +378,7 @@ func (g *gpuGame) openDup(w gameWish) error {
 	defer out.release()
 	g.i = gameInfo{HW: true, GPU: true, Hz: monitorHz(g.a.ID)}
 	g.i.W, g.i.H = gameSize(g.a.W, g.a.H, w.Height)
-	if g.i.FPS = w.FPS; g.i.FPS == 0 || g.i.FPS > g.i.Hz {
-		g.i.FPS = g.i.Hz
-	}
+	g.i.FPS = vmon.rate(w.FPS, g.i.Hz)
 	if g.kbit = w.Kbit; g.kbit == 0 {
 		g.kbit = gameRate(g.i.W, g.i.H, g.i.FPS, w.Quality)
 	}

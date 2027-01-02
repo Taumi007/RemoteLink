@@ -533,9 +533,7 @@ func newCPUGame(w gameWish, why string) (gameSource, error) {
 	g := &cpuGame{cap: c, sw: sw, sh: sh}
 	g.i = gameInfo{Hz: monitorHz(w.Monitor), Why: why}
 	g.i.W, g.i.H = gameSize(sw, sh, w.Height)
-	if g.i.FPS = w.FPS; g.i.FPS == 0 || g.i.Hz > 0 && g.i.FPS > g.i.Hz {
-		g.i.FPS = g.i.Hz
-	}
+	g.i.FPS = vmon.rate(w.FPS, g.i.Hz)
 	if w.Codecs&(codecRaw|codecRaw12) != 0 {
 		if g.i.Codec = codecRaw; w.Codecs&codecRaw == 0 {
 			g.i.Codec = codecRaw12

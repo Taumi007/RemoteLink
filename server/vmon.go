@@ -126,6 +126,22 @@ func vmonFast(m dispMode) dispMode {
 	return m
 }
 
+// rate ist die Bildrate der Übertragung: wie gewünscht, höchstens die des Monitors. Ohne Wunsch zählt beim virtuellen
+// Monitor die bestellte Bildrate, nicht die doppelte.
+func (v *vmonHub) rate(fps, hz int) int {
+	if fps == 0 {
+		v.mu.Lock()
+		if fps = hz; v.on {
+			fps = v.mode.Hz
+		}
+		v.mu.Unlock()
+	}
+	if hz > 0 && fps > hz {
+		return hz
+	}
+	return fps
+}
+
 // vmonConfig ist die Einstellungsdatei des Treibers: die gewünschte Auflösung und ein paar übliche.
 func vmonConfig(m dispMode) string {
 	var b strings.Builder

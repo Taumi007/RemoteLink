@@ -53,6 +53,9 @@ func TestWindowsVmon(t *testing.T) {
 			go func() { time.Sleep(3 * time.Second); close(stop) }()
 			err = s.run(stop, func() bool { return true }, func(p gamePacket) { n++ })
 			i := s.info()
+			if i.FPS != m.Hz || i.Hz != 2*m.Hz {
+				t.Errorf("%d Bilder/s bei %d Hz", i.FPS, i.Hz)
+			}
 			s.close()
 			t.Logf("Spielemodus: %d Bilder, %s GPU %v %s %v", n, i.Name, i.GPU, i.Why, err)
 			if n == 0 {
