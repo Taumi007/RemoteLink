@@ -111,7 +111,10 @@ class Grab {
   toggle() { if (this.locked || this.forced) { this.forced = false; this.off = true; this.free(); } else { this.forced = true; this.off = false; this.lock(); } }
   async lock() { if (!this.want() || this.locked || this.busy) return; this.busy = true; try { await this.c.requestPointerLock({ unadjustedMovement: true }).catch((e) => { if (e.name === 'NotSupportedError') return this.c.requestPointerLock(); throw e; }); } catch { /* beim nächsten Klick */ } this.busy = false; }
   free() { if (this.locked) { this.own = true; document.exitPointerLock(); } }
+  // Nur am Mac: jede Bewegung einzeln, solange die Maus gefangen ist. Jede Sekunde kommt zurück, was macOS selbst gezählt hat
+  each(on) { clearInterval(this.ti); const ask = () => window.api.call('mouse-each', on).then((r) => { if (r && this.locked && r.mac > (this.mac?.mac || 0) * 0.9) this.mac = r; }).catch(() => {}); ask(); if (on) this.ti = setInterval(ask, 1000); }
   change() {
+    this.each(this.locked);
     if (this.locked) { this.own = false; if (!this.told) { this.told = true; toast('Maus gefangen. Freigeben: Strg+Alt+M', 3500); } return; } if (this.held) { this.held = 0; this.push(0, 0); }
     // Esc löst im Browser die Maus; das Spiel soll die Taste trotzdem bekommen und die Maus behalten
     if (!this.own && document.hasFocus() && this.want()) { this.g.key('Escape'); this.re = setTimeout(() => this.lock(), 1300); } this.own = false;
@@ -127,14 +130,14 @@ class Grab {
   ev(e) {
     if (!this.locked) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.type === 'pointerrawupdate') this.raw = true; if (e.type === 'pointerrawupdate' || (e.type === 'mousemove' && !this.raw)) { this.dx += e.movementX; this.dy += e.movementY; this.move(); } else if (e.type === 'mousedown' || e.type === 'mouseup') { const b = [1, 2, 4, 128, 256][e.button] || 0; this.move(true); if (e.type === 'mousedown') this.held |= b; else this.held &= ~b; this.push(0, 0); } else if (e.type === 'wheel') { const [x, y] = this.wh.add(e.deltaX, e.deltaY, e.deltaMode); if (x || y) this.push(0, 0, x, y); }
   }
-  stop() { clearTimeout(this.t); clearTimeout(this.re); clearTimeout(this.mt); this.forced = false; this.free(); for (const u of this.un) u(); }
+  stop() { clearInterval(this.ti); if (this.locked) this.each(false); clearTimeout(this.t); clearTimeout(this.re); clearTimeout(this.mt); this.forced = false; this.free(); for (const u of this.un) u(); }
 }
 
 // ---- Messwerte einblenden ----
 const title = (i) => `${i.w}×${i.h} · ${CODEC[i.codec]}`;
 export function text(g, set = '') {
   const i = g.info; const s = summary(g.frames); const c = g.live(); return [`RemoteLink Spielemodus: ${title(i)}, höchstens ${i.fps} Bilder/s (Monitor ${i.hz} Hz), ${num(i.kbit / 1000, 0)} Mbit/s ${i.codec >= 4 ? 'höchstens nötig' : c.top && c.kbit < c.top * 0.9 ? `gerade erlaubt, ${num(c.top / 1000, 0)} eingestellt` : 'eingestellt'}`, ...(set ? [`Einstellung: ${set}`] : []), ...(g.input ? inputText(g.input) : []), `Encoder: ${i.name}; ${i.gpu ? 'bleibt auf der Grafikkarte' : `über den Prozessor (${i.why || 'kein Hardware-Encoder'})`}`,
-    `Hier: ${c.fps} Bilder/s, ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s, dort gezeichnet ${c.composed ?? '?'}, ausgelassen ${c.skips ?? 0}${c.lag ? `, Encoder hält ${c.lag} zurück` : ''}`, `Laufzeit hin und zurück: ${num(g.clock?.rtt || 0)} ms`, ...(g.mouse.rate ? [`Gefangene Maus: bis ${num(g.mouse.rate, 0)} Bewegungen/s`] : []), ...PARTS.map(([k, t]) => `${t}: ${num(s[k])} ms`), `Zusammen: ${num(s.total)} ms (selten bis ${num(s.worst)} ms)`, ...[hitchText(hitches(g.flow, i.fps)), beatText(g.beat, i.fps)].filter(Boolean), ...verdict(s, i, c), ...(c.front ? [`Dort im Vordergrund: ${c.front}`] : [])].join('\n');
+    `Hier: ${c.fps} Bilder/s, ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s, dort gezeichnet ${c.composed ?? '?'}, ausgelassen ${c.skips ?? 0}${c.lag ? `, Encoder hält ${c.lag} zurück` : ''}`, `Laufzeit hin und zurück: ${num(g.clock?.rtt || 0)} ms`, ...(g.mouse.rate ? [`Gefangene Maus: bis ${num(g.mouse.rate, 0)} Bewegungen/s${g.mouse.mac ? ` (macOS zählt ${g.mouse.mac.mac}, in der App kommen ${g.mouse.mac.app} an)` : ''}`] : []), ...PARTS.map(([k, t]) => `${t}: ${num(s[k])} ms`), `Zusammen: ${num(s.total)} ms (selten bis ${num(s.worst)} ms)`, ...[hitchText(hitches(g.flow, i.fps)), beatText(g.beat, i.fps)].filter(Boolean), ...verdict(s, i, c), ...(c.front ? [`Dort im Vordergrund: ${c.front}`] : [])].join('\n');
 }
 export function panel(get, { copy, analyse, close, measure, set = () => '' }) {
   const box = el('div', { id: 'gstat' }); let b = null; const row = (t) => { const v = el('b'); const f = el('i'); return { r: el('div', { class: 'gr' }, el('span', {}, t), el('div', { class: 'gb' }, f), v), v, f }; };
