@@ -200,7 +200,7 @@ async function playGame() {
   const g = new Game({ rfb, wish: w, pic: pic(), open: async (id, x) => { await sendVideo(); call('game-open', id, 'game', x).catch(fail); }, close: chanClose, send: chanSend, note: toast, fail: over, bad: (c) => { noVideo |= c || 3; if (noVideo & H264 && !(w.codecs & ~noVideo)) return false; playGame(); return true; }, key: (c) => rfb?.sendKey(0xff1b, c) });
   g.links = links; g.onInfo = gameInfo; g.wishKey = JSON.stringify(w); g.onDriver = () => { if (driverAsked) return; driverAsked = true; call('pad-driver').then((ok) => { if (ok) toast('Der Controller-Treiber ist eingerichtet. Der Controller wird in ein paar Sekunden erkannt.', 8000); }).catch(fail); }; game = g;
 }
-window.gameStats = () => game && { ...game.stats, info: game.info, live: game.live(), n: game.frames.length, last: game.frames.at(-1), on: game.on, seen: game.seen, locked: game.mouse.locked };
+window.gameStats = () => game && { ...game.stats, info: game.info, live: game.live(), n: game.frames.length, last: game.frames.at(-1), on: game.on, seen: game.seen, locked: game.mouse.locked, mouse: game.mouse.rate };
 function showStat() { if (stat) { stat.stop(); stat = null; rfb?.focus(); return; } stat = panel(() => game, { copy: (t) => call('copy-text', t).then(() => toast('Kopiert.', 1500)), analyse: () => { showStat(); analyse().catch(fail); }, close: showStat, set: () => current(I.profiles.list, I.profiles.std, I.conn), measure: () => measureInput().catch(fail) }); $('#screen').append(stat); }
 async function measureInput() { const g = game; if (!g) throw new Error('Die Messung braucht den Spielemodus.'); g.input = await g.measure((t) => toast(t, 1500)); window.inputReport = g.input; if (!stat) showStat(); return g.input; }
 async function tunePic() {

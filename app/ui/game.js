@@ -102,7 +102,7 @@ export const inputText = (s, hz) => [`Eingabe bis Bild: ${num(s.total)} ms im Mi
 class Grab {
   constructor(g) {
     this.g = g; this.hidden = false; this.held = 0; this.dx = 0; this.dy = 0; this.off = false; this.wh = new Wheel(/Mac/.test(navigator.platform)); this.c = g.rfb._canvas; const o = { capture: true }; this.un = []; const at = (t, n, f) => { t.addEventListener(n, f, o); this.un.push(() => t.removeEventListener(n, f, o)); };
-    for (const n of ['mousemove', 'mousedown', 'mouseup', 'wheel', 'click', 'auxclick', 'contextmenu', 'pointermove', 'pointerdown', 'pointerup']) at(window, n, (e) => this.ev(e)); at(document, 'pointerlockchange', () => this.change());
+    for (const n of ['pointerrawupdate', 'mousemove', 'mousedown', 'mouseup', 'wheel', 'click', 'auxclick', 'contextmenu', 'pointermove', 'pointerdown', 'pointerup']) at(window, n, (e) => this.ev(e)); at(document, 'pointerlockchange', () => this.change());
     at(this.c, 'mousedown', () => { if (this.want() && !this.locked) this.lock(); }); at(window, 'keydown', (e) => { if (e.ctrlKey && e.altKey && e.code === 'KeyM') { e.preventDefault(); e.stopImmediatePropagation(); this.toggle(); } });
   }
   get locked() { return document.pointerLockElement === this.c; }
@@ -116,18 +116,25 @@ class Grab {
     // Esc löst im Browser die Maus; das Spiel soll die Taste trotzdem bekommen und die Maus behalten
     if (!this.own && document.hasFocus() && this.want()) { this.g.key('Escape'); this.re = setTimeout(() => this.lock(), 1300); } this.own = false;
   }
+  // mousemove kommt nur einmal je Bild hier. Das Spiel dort zeichnet öfter, manche seiner Bilder gingen leer aus, und Drehen ruckelt.
+  // pointerrawupdate kommt so oft, wie die Maus meldet. Mehr als 500 je Sekunde bringen nichts und kosten hier nur Zeit.
+  move(now_) {
+    const t = performance.now(); if (!now_ && t - (this.sent || 0) < 1.9) { this.mt ||= setTimeout(() => { this.mt = 0; this.move(true); }, 2); return; } clearTimeout(this.mt); this.mt = 0;
+    const x = Math.trunc(this.dx); const y = Math.trunc(this.dy); if (!x && !y) return; this.dx -= x; this.dy -= y; this.sent = t; this.push(x, y);
+    if (t - (this.t0 || 0) > 1000) { this.rate = Math.max(this.cnt || 0, (this.rate || 0) * 0.9); this.t0 = t; this.cnt = 0; } this.cnt++;
+  }
   push(x, y, wx = 0, wy = 0) { const b = new DataView(new ArrayBuffer(11)); b.setUint8(0, 1); b.setInt16(1, this.held); [x, y, wx, wy].forEach((v, i) => b.setInt16(3 + 2 * i, Math.max(-32768, Math.min(32767, Math.round(v))))); this.g.send(new Uint8Array(b.buffer)); }
   ev(e) {
-    if (!this.locked) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.type === 'mousemove') { const s = this.scale || 1; this.dx += e.movementX * s; this.dy += e.movementY * s; const x = Math.trunc(this.dx); const y = Math.trunc(this.dy); this.dx -= x; this.dy -= y; if (x || y) this.push(x, y); } else if (e.type === 'mousedown' || e.type === 'mouseup') { const b = [1, 2, 4, 128, 256][e.button] || 0; if (e.type === 'mousedown') this.held |= b; else this.held &= ~b; this.push(0, 0); } else if (e.type === 'wheel') { const [x, y] = this.wh.add(e.deltaX, e.deltaY, e.deltaMode); if (x || y) this.push(0, 0, x, y); }
+    if (!this.locked) return; e.preventDefault(); e.stopImmediatePropagation(); if (e.type === 'pointerrawupdate') this.raw = true; if (e.type === 'pointerrawupdate' || (e.type === 'mousemove' && !this.raw)) { this.dx += e.movementX; this.dy += e.movementY; this.move(); } else if (e.type === 'mousedown' || e.type === 'mouseup') { const b = [1, 2, 4, 128, 256][e.button] || 0; this.move(true); if (e.type === 'mousedown') this.held |= b; else this.held &= ~b; this.push(0, 0); } else if (e.type === 'wheel') { const [x, y] = this.wh.add(e.deltaX, e.deltaY, e.deltaMode); if (x || y) this.push(0, 0, x, y); }
   }
-  stop() { clearTimeout(this.t); clearTimeout(this.re); this.forced = false; this.free(); for (const u of this.un) u(); }
+  stop() { clearTimeout(this.t); clearTimeout(this.re); clearTimeout(this.mt); this.forced = false; this.free(); for (const u of this.un) u(); }
 }
 
 // ---- Messwerte einblenden ----
 const title = (i) => `${i.w}×${i.h} · ${CODEC[i.codec]}`;
 export function text(g, set = '') {
   const i = g.info; const s = summary(g.frames); const c = g.live(); return [`RemoteLink Spielemodus: ${title(i)}, höchstens ${i.fps} Bilder/s (Monitor ${i.hz} Hz), ${num(i.kbit / 1000, 0)} Mbit/s ${i.codec >= 4 ? 'höchstens nötig' : c.top && c.kbit < c.top * 0.9 ? `gerade erlaubt, ${num(c.top / 1000, 0)} eingestellt` : 'eingestellt'}`, ...(set ? [`Einstellung: ${set}`] : []), ...(g.input ? inputText(g.input) : []), `Encoder: ${i.name}; ${i.gpu ? 'bleibt auf der Grafikkarte' : `über den Prozessor (${i.why || 'kein Hardware-Encoder'})`}`,
-    `Hier: ${c.fps} Bilder/s, ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s, dort gezeichnet ${c.composed ?? '?'}, ausgelassen ${c.skips ?? 0}${c.lag ? `, Encoder hält ${c.lag} zurück` : ''}`, `Laufzeit hin und zurück: ${num(g.clock?.rtt || 0)} ms`, ...PARTS.map(([k, t]) => `${t}: ${num(s[k])} ms`), `Zusammen: ${num(s.total)} ms (selten bis ${num(s.worst)} ms)`, ...[hitchText(hitches(g.flow, i.fps))].filter(Boolean), ...verdict(s, i, c)].join('\n');
+    `Hier: ${c.fps} Bilder/s, ${num((c.bytes || 0) * 8 / 1e6)} Mbit/s, dort gezeichnet ${c.composed ?? '?'}, ausgelassen ${c.skips ?? 0}${c.lag ? `, Encoder hält ${c.lag} zurück` : ''}`, `Laufzeit hin und zurück: ${num(g.clock?.rtt || 0)} ms`, ...(g.mouse.rate ? [`Gefangene Maus: bis ${num(g.mouse.rate, 0)} Bewegungen/s`] : []), ...PARTS.map(([k, t]) => `${t}: ${num(s[k])} ms`), `Zusammen: ${num(s.total)} ms (selten bis ${num(s.worst)} ms)`, ...[hitchText(hitches(g.flow, i.fps))].filter(Boolean), ...verdict(s, i, c)].join('\n');
 }
 export function panel(get, { copy, analyse, close, measure, set = () => '' }) {
   const box = el('div', { id: 'gstat' }); let b = null; const row = (t) => { const v = el('b'); const f = el('i'); return { r: el('div', { class: 'gr' }, el('span', {}, t), el('div', { class: 'gb' }, f), v), v, f }; };
