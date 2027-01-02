@@ -18,21 +18,26 @@ export function tight(need, { here = 0, there = 0 } = {}) {
 // Takt des Bildschirms hier. raf: er zeigt ein neues Bild (was vorher gezeichnet wurde, ist drauf). paint: ein Bild ist fertig,
 // made: wann es dort entstand (Uhr dort). Daraus folgt, wann der andere PC das nächste holen soll, damit es knapp vorher fertig ist.
 export class Beat {
-  constructor() { this.r = []; this.d = []; this.n = 0; this.last = 0; this.slots = []; this.sent = 0; }
+  constructor() { this.r = []; this.d = []; this.n = 0; this.last = 0; this.slots = []; this.sent = 0; this.spare = 2; this.calm = 0; this.from = 0; }
   paint(t, made) { this.n++; this.last = t; this.d.push(t - made); if (this.d.length > 150) this.d.shift(); }
   raf(t) {
     const p = this.r[this.r.length - 1]; if (p !== undefined && t - p > 500) this.r = []; this.r.push(t); if (this.r.length > 300) this.r.shift(); const k = this.period();
     if (k && p !== undefined && t - p < k * 1.5 && this.last && t - this.last < k * 2.5) { this.slots.push({ t, n: this.n }); while (this.slots[0].t < t - 20000) this.slots.shift(); } this.n = 0;
   }
   period() { const l = this.r; if (l.length < 40) return 0; if (this.pk && l.length === 300 && l[299] - this.pt < 1000) return this.pk; const d = l.slice(1).map((x, i) => x - l[i]); const g = quant(d, 0.5); const n = d.reduce((a, x) => a + Math.round(x / g), 0); /* einzeln zählen: Die Zeiten sind gerundet, über 300 Bilder wäre es sonst eines daneben */ this.pt = l[l.length - 1]; this.pk = (this.pt - l[0]) / n; return this.pk; }
+  // Vorsprung in ms: Kommen Bilder trotzdem zu spät, etwas mehr, läuft es lange glatt, wieder weniger. Mehr kostet Verzögerung, darum höchstens 7
+  tune(t) {
+    if (t - this.from < 3000) return; const l = this.slots.filter((x) => x.t > this.from); this.from = t; if (l.length < 60) return; const late = l.filter((x, i) => !x.n && i + 1 < l.length && l[i + 1].n > 1).length;
+    if (late) { this.calm = 0; this.spare = Math.min(7, this.spare + (late > 2 ? 1.5 : 0.75)); } else if (++this.calm >= 20) { this.calm = 0; this.spare = Math.max(2, this.spare - 0.5); }
+  }
   // at gilt in der Uhr dort, denn d enthält schon den Abstand der Uhren. Nur wenn beide Bildraten zusammenpassen
   order(fps, t) {
-    const k = this.period(); if (!k || this.d.length < 30 || t - this.sent < 1000 || Math.abs(k - 1000 / fps) > k * 0.03) return null; this.sent = t; return { period: k, at: this.r[this.r.length - 1] + 20 * k - 2 - quant(this.d, 0.95) };
+    const k = this.period(); if (!k || this.d.length < 30 || t - this.sent < 1000 || Math.abs(k - 1000 / fps) > k * 0.03) return null; this.sent = t; this.tune(t); return { period: k, at: this.r[this.r.length - 1] + 20 * k - this.spare - quant(this.d, 0.95) };
   }
   // In den letzten 20 s: so oft blieb das alte Bild stehen, so oft kam eines nie auf den Schirm
   judder() { const l = this.slots; return { sec: l.length > 1 ? (l[l.length - 1].t - l[0].t) / 1000 : 0, twice: l.filter((x) => !x.n).length, lost: l.reduce((a, x) => a + Math.max(0, x.n - 1), 0), all: l.length }; }
 }
-export const beatText = (b, fps) => { const k = b.period(); const j = b.judder(); if (!k || j.sec < 3) return ''; if (Math.abs(k - 1000 / fps) > k * 0.03) return `Bildschirm hier ${Math.round(1000 / k)} Hz, Bilder ${fps}/s: Das geht nicht auf, Bewegungen sind nie ganz gleichmäßig.`; return `Anzeige hier in den letzten ${Math.round(j.sec)} s: ${j.twice} Bilder doppelt, ${j.lost} nie gezeigt (von ${j.all}).`; };
+export const beatText = (b, fps) => { const k = b.period(); const j = b.judder(); if (!k || j.sec < 3) return ''; if (Math.abs(k - 1000 / fps) > k * 0.03) return `Bildschirm hier ${Math.round(1000 / k)} Hz, Bilder ${fps}/s: Das geht nicht auf, Bewegungen sind nie ganz gleichmäßig.`; return `Anzeige hier in den letzten ${Math.round(j.sec)} s: ${j.twice} Bilder doppelt, ${j.lost} nie gezeigt (von ${j.all}), Vorsprung ${b.spare.toLocaleString('de-AT', { maximumFractionDigits: 1 })} ms.`; };
 // Gezeichnet wird dort hz-mal, geschickt fps-mal je Sekunde. Geht das nicht glatt auf, sind die Schritte ungleich lang.
 export const uneven = (hz, fps) => { if (!(hz > fps) || !fps) return ''; const q = hz / fps; if (q > 3.5 || Math.abs(q - Math.round(q)) < 0.03) return ''; return `Der Monitor dort läuft mit ${hz} Hz, das ist kein Vielfaches von ${fps}. Bewegungen sind dadurch leicht ungleichmäßig. Besser sind ${fps * 2} Hz; der virtuelle Monitor macht das von selbst.`; };
 // Kommt der Decoder hier nicht nach? Bei hoher Datenrate hat er mit jedem Bild mehr zu tun, dann hilft nur weniger davon.
