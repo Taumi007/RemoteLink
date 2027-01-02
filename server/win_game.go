@@ -36,6 +36,7 @@ var (
 	pBeginPeriod        = windows.NewLazySystemDLL("winmm.dll").NewProc("timeBeginPeriod")
 	pEndPeriod          = windows.NewLazySystemDLL("winmm.dll").NewProc("timeEndPeriod")
 	pGPUPriority        = gdi32.NewProc("D3DKMTSetProcessSchedulingPriorityClass")
+	pProcessInfo        = kernel32.NewProc("SetProcessInformation")
 	pThreadPriority     = kernel32.NewProc("SetThreadPriority")
 )
 
@@ -79,6 +80,13 @@ func gameBoost() func() {
 		windows.SetPriorityClass(p, class)
 		if pGPUPriority.Find() == nil {
 			pGPUPriority.Call(uintptr(p), gpu)
+		}
+		if pProcessInfo.Find() == nil { // nicht drosseln, auch wenn dieses Programm kein sichtbares Fenster hat (Windows 11)
+			t := [3]uint32{1, 1 | 4, 0}
+			if class == windows.NORMAL_PRIORITY_CLASS {
+				t[1] = 0
+			}
+			pProcessInfo.Call(uintptr(p), 4, uintptr(unsafe.Pointer(&t)), unsafe.Sizeof(t))
 		}
 	}
 	if boosts.Add(1) == 1 {
@@ -278,6 +286,8 @@ type gpuGame struct {
 	kbit  int
 	dirty bool
 	safe  sync.Once // läuft stabil
+	lag   atomic.Int32
+	hold  atomic.Bool // hier oder drüben kommt ein Bild erst mit dem nächsten heraus
 }
 
 // Stürzt ein Grafiktreiber ab, reißt er dieses Programm mit, und das lässt sich nicht abfangen. Darum steht
@@ -398,6 +408,8 @@ func (g *gpuGame) openDup(w gameWish) error {
 func (g *gpuGame) info() gameInfo   { return g.i }
 func (g *gpuGame) key()             { g.want.Store(true) }
 func (g *gpuGame) setRate(kbit int) { g.rate.Store(int32(kbit)) }
+func (g *gpuGame) hurry()           { g.hold.Store(true) }
+func (g *gpuGame) behind() int      { return int(g.lag.Load()) }
 func (g *gpuGame) composed() int    { return int(g.comp.Swap(0)) }
 func (g *gpuGame) close()           { close(g.quit) }
 func (g *gpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)) (err error) {
@@ -414,6 +426,11 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 	}
 	first, still, misses, frames := true, 0, 0, 0
 	next := time.Now()
+	var past [16]struct { // Angaben zu den Bildern, die noch im Encoder stecken können
+		at, fed time.Time
+		wait    time.Duration
+		still   bool
+	}
 	empty := 0 // vergebliche Versuche, das allererste Bild zu bekommen
 	for {
 		select {
@@ -434,7 +451,11 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 			time.Sleep(time.Millisecond)
 			continue
 		}
-		at, wait, got, err := g.acquire()
+		pause := 50 * time.Millisecond
+		if still < 2 && (g.hold.Load() || g.lag.Load() > 0) { // schnell nachschieben, sonst steht das neue Bild so lange fest
+			pause = time.Second / time.Duration(g.i.FPS)
+		}
+		at, wait, got, err := g.acquire(pause)
 		if err != nil {
 			return err
 		}
@@ -461,11 +482,23 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 			}
 		}
 		t := time.Now()
+		m := &past[g.enc.n%int64(len(past))]
+		m.at, m.fed, m.wait, m.still = at, t, wait, !got
 		data, key, err := g.encode(g.want.Swap(false) || first, 100*time.Millisecond)
 		if err != nil {
 			return err
 		}
-		if len(data) == 0 || first && !key {
+		sent := false
+		for ; len(data) > 0; data, key = g.enc.pop() {
+			if first && !key {
+				continue
+			}
+			sent, first = true, false
+			m := past[g.enc.got%int64(len(past))]
+			out(gamePacket{data: data, key: key, still: m.still, at: gameMs(m.at.Sub(gameStart)), wait: float32(gameMs(m.wait)), encd: float32(gameMs(time.Since(m.fed)))})
+			g.lag.Store(int32(g.enc.n - 1 - g.enc.got))
+		}
+		if !sent {
 			if misses++; misses > 50 {
 				return errors.New("Encoder liefert keine Bilder mehr")
 			}
@@ -474,48 +507,59 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 			}
 			continue
 		}
-		if misses, first = 0, false; frames < 120 {
+		if misses = 0; frames < 120 {
 			if frames++; frames == 120 {
 				g.safe.Do(gpuEnd)
 			}
 		}
-		out(gamePacket{data: data, key: key, still: !got, at: gameMs(at.Sub(gameStart)), wait: float32(gameMs(wait)), encd: float32(gameMs(time.Since(t)))})
 	}
 }
 
-// acquire wartet auf das nächste Bild und legt es in der Quelltextur ab.
-func (g *gpuGame) acquire() (at time.Time, wait time.Duration, got bool, err error) {
+// acquire wartet auf das nächste Bild und legt es in der Quelltextur ab. Bewegt sich nur der Zeiger, wartet es weiter.
+func (g *gpuGame) acquire(pause time.Duration) (at time.Time, wait time.Duration, got bool, err error) {
+	end := time.Now().Add(pause)
+	for {
+		var again bool
+		at, wait, got, again, err = g.grab(max(1, int(time.Until(end)/time.Millisecond)))
+		if !again || time.Now().After(end) {
+			return
+		}
+	}
+}
+
+func (g *gpuGame) grab(ms int) (at time.Time, wait time.Duration, got bool, again bool, err error) {
 	var info struct {
 		present, mouse int64
 		frames         uint32
 		_              [28]byte
 	}
 	var res com
-	_, hr := g.dup.call(8, 50, uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&res)))
+	_, hr := g.dup.call(8, uintptr(ms), uintptr(unsafe.Pointer(&info)), uintptr(unsafe.Pointer(&res)))
 	if hr == 0x887A0027 {
 		return
 	}
 	if bad(hr) || res == 0 {
-		return at, 0, false, fmt.Errorf("%w (0x%08X)", errGameSize, hr)
+		return at, 0, false, false, fmt.Errorf("%w (0x%08X)", errGameSize, hr)
 	}
 	defer g.dup.call(14)
 	defer res.release()
 	if info.present == 0 && g.dirty { // nur der Zeiger; das allererste Bild trägt manchmal auch keine Zeit
+		again = true
 		return
 	}
 	g.comp.Add(int32(info.frames))
 	t := res.query(iidTexture2D)
 	if t == 0 {
-		return at, 0, false, errGameSize
+		return at, 0, false, false, errGameSize
 	}
 	defer t.release()
 	var desc texDesc
 	t.call(10, uintptr(unsafe.Pointer(&desc)))
 	if desc.Format != 87 { // z. B. HDR
-		return at, 0, false, fmt.Errorf("Bildformat %d", desc.Format)
+		return at, 0, false, false, fmt.Errorf("Bildformat %d", desc.Format)
 	}
 	if int(desc.W) != g.a.W || int(desc.H) != g.a.H {
-		return at, 0, false, fmt.Errorf("%w: Aufnahme %d×%d statt %d×%d", errGameSize, desc.W, desc.H, g.a.W, g.a.H)
+		return at, 0, false, false, fmt.Errorf("%w: Aufnahme %d×%d statt %d×%d", errGameSize, desc.W, desc.H, g.a.W, g.a.H)
 	}
 	g.ctx.call(47, uintptr(g.src), uintptr(t))
 	var now int64
@@ -523,7 +567,7 @@ func (g *gpuGame) acquire() (at time.Time, wait time.Duration, got bool, err err
 	if g.freq > 0 && info.present > 0 && now > info.present {
 		wait = min(time.Duration(float64(now-info.present)/float64(g.freq)*1e9), time.Second)
 	}
-	return time.Now().Add(-wait), wait, true, nil
+	return time.Now().Add(-wait), wait, true, false, nil
 }
 
 // ---- Analyse ----
@@ -587,9 +631,13 @@ func benchGPU(w gameWish) (r benchResult, err error) {
 			return r, err
 		}
 		sum += time.Since(s)
-		if n++; len(b) > 0 && len(r.clip) < 90 {
-			r.clip = append(r.clip, gamePacket{data: b, key: key})
+		n++
+		for ; len(b) > 0; b, key = p.enc.pop() {
+			if len(r.clip) < 90 {
+				r.clip = append(r.clip, gamePacket{data: b, key: key})
+			}
 		}
+		r.Lag = int(p.enc.n - 1 - p.enc.got)
 	}
 	r.FPS, r.Ms = float64(n)/time.Since(t).Seconds(), gameMs(sum)/float64(n)
 	return r, nil

@@ -23,6 +23,7 @@ var (
 	pFillRect     = user32.NewProc("FillRect")
 	pUpdateWindow = user32.NewProc("UpdateWindow")
 	pFromPoint    = user32.NewProc("WindowFromPoint")
+	pPostThread   = user32.NewProc("PostThreadMessageW")
 	pClassName    = user32.NewProc("GetClassNameW")
 	probeClass    = windows.StringToUTF16Ptr("RemoteLinkMessung")
 	probeMu       sync.Mutex // nur eine Messung zugleich
@@ -65,6 +66,7 @@ var probeProc = windows.NewCallback(func(h, msg, w, l uintptr) uintptr {
 type winProbe struct {
 	at   [2]int // Mitte des Messfensters
 	q    chan func()
+	tid  uint32
 	quit chan struct{}
 	done chan struct{}
 }
@@ -79,7 +81,7 @@ func newProber(mon string) (prober, probeAt, error) {
 	}
 	m := pickArea(ms, mon)
 	at := probeAt{40, 40, 96, m.W, m.H}
-	p := &winProbe{[2]int{m.X + at.X + at.S/2, m.Y + at.Y + at.S/2}, make(chan func()), make(chan struct{}), make(chan struct{})}
+	p := &winProbe{[2]int{m.X + at.X + at.S/2, m.Y + at.Y + at.S/2}, make(chan func(), 1), 0, make(chan struct{}), make(chan struct{})}
 	ready := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread() // Thread wird am Ende verworfen
@@ -109,6 +111,7 @@ func newProber(mon string) (prober, probeAt, error) {
 		var old [2]int32
 		pGetCursorPos.Call(uintptr(unsafe.Pointer(&old)))
 		defer func() { pSetCursorPos.Call(uintptr(old[0]), uintptr(old[1])) }()
+		p.tid = windows.GetCurrentThreadId()
 		ready <- nil
 		for {
 			var msg [12]uintptr
@@ -147,6 +150,7 @@ func (p *winProbe) hit() (float64, error) {
 	}
 	select {
 	case p.q <- func() { send(mouseEv(mouseIn{Flags: down}), mouseEv(mouseIn{Flags: up})) }:
+		pPostThread.Call(uintptr(p.tid), 0x8001, 0, 0) // gleich aufwachen, sonst zählt das Warten mit
 	case <-p.done:
 		return 0, errors.New("Das Messfenster ist zu.")
 	}

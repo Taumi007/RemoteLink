@@ -46,5 +46,5 @@ export function advice(r) {
 export function setting(b, hz) { const fps = [240, 165, 144, 120, 90, 60, 30].find((x) => x <= b.can) || 30; return { mode: 'game', video: VIDEO[b.codec], height: b.full ? 0 : b.h, fps: hz && b.can >= hz ? 0 : fps, kbit: b.codec < 4 && b.kbit || 0 }; }
 // Eingabe bis Bild. l: je Klick { way, app, back, total } in ms
 export function inputSummary(l, lost = 0) {
-  const o = { n: l.length, lost }; for (const k of ['way', 'app', 'back', 'total']) o[k] = mean(l.map((x) => x[k])); o.mid = quant(l.map((x) => x.total), 0.5); o.worst = quant(l.map((x) => x.total), 0.95); return o;
+  const o = { n: l.length, lost }; for (const k of ['way', 'app', 'back', 'total']) o[k] = mean(l.map((x) => x[k])); o.rep = l.filter((x) => x.rep).length; const q = l.filter((x) => x.rep === 0); if (q.length) for (const k of ['show', 'enc', 'net', 'dec', 'draw']) o[k] = mean(q.map((x) => x[k])); o.mid = quant(l.map((x) => x.total), 0.5); o.worst = quant(l.map((x) => x.total), 0.95); return o;
 }

@@ -62,6 +62,8 @@ type gameSource interface {
 	run(stop chan struct{}, gate func() bool, out func(gamePacket)) error
 	key()
 	setRate(kbit int)
+	hurry()        // das Gegenüber zeigt ein Bild erst, wenn das nächste kommt
+	behind() int   // so viele Bilder hält der Encoder zurück
 	composed() int // so viele Bilder hat der PC seit der letzten Frage gezeichnet, -1 = unbekannt
 	close()
 }
@@ -367,12 +369,12 @@ func (g *gameSession) report(stop chan struct{}) {
 		}
 		g.mu.Lock()
 		src, rate := g.src, g.rate
-		comp := -1
+		comp, lag := -1, 0
 		if src != nil {
-			comp = src.composed()
+			comp, lag = src.composed(), src.behind()
 		}
 		g.mu.Unlock()
-		g.json(map[string]any{"stat": map[string]any{"composed": comp, "sent": g.sent.Swap(0), "bytes": g.bytes.Swap(0), "skips": g.skips.Swap(0), "kbit": rate}})
+		g.json(map[string]any{"stat": map[string]any{"composed": comp, "lag": lag, "sent": g.sent.Swap(0), "bytes": g.bytes.Swap(0), "skips": g.skips.Swap(0), "kbit": rate}})
 	}
 }
 
@@ -459,6 +461,12 @@ func (g *gameSession) reader(may *rights) error {
 			g.mu.Lock()
 			if g.src != nil {
 				g.src.key()
+			}
+			g.mu.Unlock()
+		case "hold":
+			g.mu.Lock()
+			if g.src != nil {
+				g.src.hurry()
 			}
 			g.mu.Unlock()
 		case "probe-on": // Messfenster für die Eingabe zeigen
@@ -566,6 +574,8 @@ func (g *cpuGame) setRate(kbit int) {
 	}
 }
 func (g *cpuGame) composed() int { return int(g.comp.Swap(0)) }
+func (g *cpuGame) hurry()        {} // schiebt ohnehin mit voller Bildrate nach
+func (g *cpuGame) behind() int   { return 0 }
 func (g *cpuGame) close() {
 	if g.enc != nil {
 		g.enc.Close()
@@ -655,6 +665,11 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 		}
 		first, misses = false, 0
 		out(gamePacket{data: data, key: key, still: same, at: gameMs(t0.Sub(gameStart)), wait: float32(gameMs(t1.Sub(t0))), conv: float32(gameMs(t2.Sub(t1))), encd: float32(gameMs(time.Since(t2)))})
+		if m, ok := g.enc.(interface{ More() ([]byte, bool) }); ok {
+			for data, key = m.More(); len(data) > 0; data, key = m.More() {
+				out(gamePacket{data: data, key: key, still: true, at: gameMs(t0.Sub(gameStart))})
+			}
+		}
 	}
 }
 
@@ -712,6 +727,7 @@ type benchCase struct {
 	Full  bool    `json:"full"`  // volle Auflösung
 	Kbit  int     `json:"kbit"`  // 0 = automatisch
 	Bytes int     `json:"bytes"` // je Bild
+	Lag   int     `json:"lag"`   // so viele Bilder hält der Encoder zurück
 }
 
 // rawMbit: so viel braucht ein unkomprimiertes Bild samt Verschlüsselung
@@ -931,8 +947,14 @@ func benchCPU(w gameWish) (r benchResult) {
 			return
 		}
 		last += time.Since(s)
-		if n++; len(b) > 0 && len(r.clip) < 90 {
-			r.clip = append(r.clip, gamePacket{data: b, key: key})
+		n++
+		for m, _ := e.(interface{ More() ([]byte, bool) }); len(b) > 0; b, key = m.More() {
+			if len(r.clip) < 90 {
+				r.clip = append(r.clip, gamePacket{data: b, key: key})
+			}
+			if m == nil {
+				break
+			}
 		}
 	}
 	r.FPS, r.Ms = float64(n)/time.Since(t).Seconds(), gameMs(last)/float64(n)

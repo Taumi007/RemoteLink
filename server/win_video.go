@@ -111,6 +111,8 @@ type mfEncoder struct {
 	q          chan func()
 	quit       chan struct{}
 	pipe       *gpuPipe // Spielemodus: Bilder kommen als Textur
+	encQueue
+	last int64 // Nummer des zuletzt geholten Pakets
 }
 
 type mftType struct{ major, sub windows.GUID }
@@ -226,6 +228,7 @@ func enumEncoders(codec byte, hw bool) ([]com, error) {
 func (e *mfEncoder) start(act com, codec byte, hw bool) error {
 	e.codec, e.hw, e.name = codec, hw, "?"
 	e.async, e.provides, e.need, e.have, e.n, e.head = false, false, 0, 0, 0, nil
+	e.encQueue, e.last = encQueue{}, -1
 	var p *uint16
 	var l uint32
 	if _, hr := act.call(13, uintptr(unsafe.Pointer(mftName)), uintptr(unsafe.Pointer(&p)), uintptr(unsafe.Pointer(&l))); !bad(hr) && p != nil {
@@ -342,6 +345,7 @@ func (e *mfEncoder) start(act com, codec byte, hw bool) error {
 		if b, _, err := e.feed(feed, i == 0, 300*time.Millisecond); err != nil {
 			return err
 		} else if len(b) > 0 {
+			e.encQueue = encQueue{}
 			return nil
 		}
 	}
@@ -448,7 +452,12 @@ func (e *mfEncoder) feed(next func() (com, error), key bool, wait time.Duration)
 			return nil, false, err
 		}
 		if e.need == 0 { // noch beschäftigt: dieses Bild auslassen
-			return e.output()
+			p, err := e.packet()
+			if len(p.data) > 0 {
+				e.ready = append(e.ready, p)
+			}
+			b, k := e.pop()
+			return b, k, err
 		}
 	}
 	if key {
@@ -468,15 +477,36 @@ func (e *mfEncoder) feed(next func() (com, error), key bool, wait time.Duration)
 	}
 	if e.async {
 		e.need--
-		if err := e.events(until, func() bool { return e.have > 0 }); err != nil {
-			return nil, false, err
-		}
 	}
-	return e.output()
+	err = e.gather(e.n-1, until, e.packet, func(t time.Time) (bool, error) {
+		if !e.async { // liefert sofort oder erst mit dem nächsten Bild
+			return false, nil
+		}
+		err := e.events(t, func() bool { return e.have > 0 })
+		return e.have > 0, err
+	})
+	b, k := e.pop()
+	return b, k, err
+}
+
+// packet holt ein Paket ab und bestimmt an seiner Zeit, zu welchem Bild es gehört.
+func (e *mfEncoder) packet() (encPacket, error) {
+	b, k, t, err := e.output()
+	if len(b) == 0 || err != nil {
+		return encPacket{}, err
+	}
+	d := int64(10000000 / e.fps)
+	n := (t + d/2) / d
+	if n <= e.last || n >= e.n { // Zeit fehlt oder stimmt nicht
+		n = e.n - 1
+	}
+	e.last = n
+	return encPacket{b, k, n}, nil
 }
 
 // output holt höchstens ein fertiges Paket ab.
-func (e *mfEncoder) output() (out []byte, key bool, err error) {
+func (e *mfEncoder) output() (out []byte, key bool, at int64, err error) {
+	at = -1
 	for i := 0; i < 8; i++ {
 		if e.async {
 			if e.have == 0 {
@@ -508,10 +538,13 @@ func (e *mfEncoder) output() (out []byte, key bool, err error) {
 			if hr == errNeedMore {
 				return
 			}
-			return nil, false, fmt.Errorf("Paket holen: 0x%08X", hr)
+			return nil, false, -1, fmt.Errorf("Paket holen: 0x%08X", hr)
 		}
 		if o.sample == 0 {
 			continue
+		}
+		if _, hr := o.sample.call(35, uintptr(unsafe.Pointer(&at))); bad(hr) {
+			at = -1
 		}
 		var b com
 		o.sample.call(41, uintptr(unsafe.Pointer(&b)))
@@ -556,6 +589,12 @@ func (e *mfEncoder) do(f func()) {
 
 func (e *mfEncoder) Encode(nv []byte, key bool) (b []byte, k bool, err error) {
 	e.do(func() { b, k, err = e.encode(nv, key, 60*time.Millisecond) })
+	return
+}
+
+// More liefert weitere fertige Pakete, falls der Encoder etwas aufzuholen hatte.
+func (e *mfEncoder) More() (b []byte, k bool) {
+	e.do(func() { b, k = e.pop() })
 	return
 }
 func (e *mfEncoder) SetRate(kbit int) {
