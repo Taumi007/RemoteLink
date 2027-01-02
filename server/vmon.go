@@ -63,10 +63,11 @@ func (v *vmonHub) hold(owner any, m dispMode, auto bool) (bool, error) {
 	}
 	os.WriteFile(vmonMark(), nil, 0o600)
 	if err := vmonOn(m); err != nil {
-		vmonOff()
+		if vmonOff() == nil { // sonst räumt der nächste Start auf
+			os.Remove(vmonMark())
+		}
 		v.on = false
 		clear(v.owners)
-		os.Remove(vmonMark())
 		log.Printf("Virtueller Monitor: %v", err)
 		return false, err
 	}

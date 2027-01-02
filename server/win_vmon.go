@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -112,7 +113,18 @@ func vddEnable(on bool) (err error) {
 		if !on {
 			p, flag = pDisableDev, 8 // auch nach einem Neustart
 		}
-		if r, _, _ := p.Call(uintptr(d.DevInst), flag); r != 0 {
+		r, _, _ := p.Call(uintptr(d.DevInst), flag)
+		// 0x17: Ein Programm benutzt den Monitor gerade noch. Meist ist das gleich vorbei, sonst ohne Nachfrage abschalten (1)
+		for i := 0; r == 0x17 && i < 20; i++ {
+			time.Sleep(200 * time.Millisecond)
+			if i == 10 && !on {
+				flag |= 1
+			}
+			if r, _, _ = p.Call(uintptr(d.DevInst), flag); r == 0 {
+				log.Printf("Virtueller Monitor: war noch in Benutzung, umgeschaltet beim %d. Versuch", i+2)
+			}
+		}
+		if r != 0 {
 			if err = fmt.Errorf("Gerät umschalten: %d", r); r == 0x33 {
 				err = errors.New("dafür muss der RemoteLink-Server als Dienst laufen")
 			}
