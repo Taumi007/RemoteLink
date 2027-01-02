@@ -51,7 +51,9 @@ export function rate(r) {
 // Über 300 Mbit/s ist nichts mehr zu sehen, ein Spiel füllt sie aber aus, anders als das Messbild, und dann kommt der Decoder nicht nach.
 export function advice(r) {
   const hz = r.hz || 60; const l = rate(r).filter((c) => !c.bad); if (!l.length) return null; const score = (c) => Math.min(c.can, hz) * Math.sqrt(c.w * c.h); const top = Math.max(...l.map(score)); const good = l.filter((c) => score(c) >= top * 0.97);
-  const base = good.filter((c) => !c.kbit); const best = (base.length ? base : good).reduce((a, b) => (b.lat < a.lat - 0.3 || (Math.abs(b.lat - a.lat) <= 0.3 && b.codec !== 1 && a.codec === 1) ? b : a)); if (best.codec >= 4) return best;
+  const base = good.filter((c) => !c.kbit); const low = (l) => l.reduce((a, b) => (b.lat < a.lat ? b : a)); let best = low(base.length ? base : good);
+  // H.265 zeigt bei gleicher Datenmenge mehr. Das ist 1,5 ms wert, weniger als ein Achtel Bild
+  const hevc = best.codec === 1 && (base.length ? base : good).filter((c) => c.codec === 2 && c.lat <= best.lat + 1.5); if (hevc?.length) best = low(hevc); if (best.codec >= 4) return best;
   return good.filter((c) => c.codec === best.codec && c.h === best.h && c.kbit && c.kbit <= 300000 && c.kbit / 1000 <= r.mbit * 0.5 && c.lat <= best.lat + 1).reduce((a, b) => (b.kbit > (a.kbit || 0) ? b : a), best);
 }
 // Die Einstellung als Werte für das Bildprofil

@@ -16,4 +16,7 @@ const s = inputSummary([{ way: 1, app: 1, back: 8, total: 10 }, { way: 1, app: 1
   const run = (f, held = 0, fps = 60) => { const L = new Load(); const o = []; let k = 1; for (let i = 0; i < 900; i++) { const a = L.add(f(k), fps, held, i * 16); if (a) { o.push(a); k = a === 'slow' ? k * 0.7 : 1; } } return o; };
   assert.deepEqual(run(() => 6), []); assert.deepEqual(run((k) => 60 * k), ['slow', 'slow', 'slow'], 'weniger Datenrate hilft'); assert.deepEqual(run(() => 60), ['slow', 'slow', 'slow', 'slow', 'unslow'], 'hilft nicht, also zurück'); assert.deepEqual(run(() => 23, 1), [], 'hält nur ein Bild zurück');
   b = advice({ ...base, cases: [...cases, { ...gpu, ...full, codec: 2, kbit: 1000000, bytes: 300000 }] }); assert.equal(b.kbit, 300000, 'nie mehr als 300 Mbit/s');
+  // Messwerte eines echten PCs: H.264 war 0,6 ms schneller
+  const real = (ms264) => [{ ...gpu, ...full, codec: 2, fps: 158, ms: 6.3, dec: 280 }, { ...gpu, ...full, codec: 2, kbit: 300000, fps: 159, ms: 6.3, dec: 275 }, { ...gpu, ...full, codec: 1, fps: 196, ms: ms264, dec: 239 }];
+  b = advice({ ...base, hz: 75, cases: real(5.1) }); assert.equal(b.codec, 2); assert.equal(b.kbit, 300000); assert.equal(advice({ ...base, hz: 75, cases: real(2) }).codec, 1, 'deutlich schneller');
 } console.log('ok Auswertung der Analyse');
