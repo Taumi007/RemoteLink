@@ -151,7 +151,9 @@ Ab 1.16 auf beiden Seiten: „Gemeinsam“ → **Gemeinsam aufnehmen**, am geste
 - **Platz**: rund 22 GB je Stunde bei 1080p und 60 Bildern. Unter 3 GB freiem Platz endet die Aufnahme von selbst.
 - Bricht die Verbindung ab, nehmen beide weiter auf, höchstens zehn Minuten lang. Stürzt ein PC ab, stellt RemoteLink die Datei beim nächsten Start fertig.
 
-### Anderen PC neu starten
+### Anderen PC neu starten oder herunterfahren
+„Optionen“ → **PC herunterfahren** (App und Server ab 1.18.5) schaltet den anderen PC nach einer Rückfrage aus. Nicht gespeicherte Arbeit geht verloren. Von hier aus wieder einschalten geht nur mit Wake-on-LAN.
+
 „Optionen“ → **PC neu starten**. RemoteLink verbindet sich danach von selbst wieder, auch bei einer Sitzung ohne Passwort. **Im abgesicherten Modus** startet der PC einmal abgesichert mit Netzwerk, der Start danach ist wieder normal. Ist BitLocker aktiv, lehnt RemoteLink das ab, weil Windows sonst nach dem Wiederherstellungsschlüssel fragen könnte und niemand mehr von außen hineinkäme. Über WLAN oder ein VPN-Programm auf diesem PC ist er abgesichert vielleicht nicht erreichbar; dann hilft ein Neustart vor Ort.
 
 ## Bildprofile, Spielemodus und Controller

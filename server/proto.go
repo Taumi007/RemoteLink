@@ -502,7 +502,7 @@ func (s *Server) handle(raw net.Conn, tc *tls.Config) {
 		viewOnly = may.look()
 	}
 	if err := c.writeJSON(map[string]any{"ok": true, "proof": mac(key, "server", h.Type, nonce, h.Cnonce, s.fp),
-		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "talk": !mini, "cam": !mini, "rec": !mini, "rights": may.info(), "safeMode": !mini && !viewOnly && isService(), "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
+		"monitors": listMonitors(), "macs": macList(), "viewOnly": viewOnly, "service": isService(), "privacy": !viewOnly && privacyPossible(), "input": 3, "audio": true, "talk": !mini, "cam": !mini, "rec": !mini, "rights": may.info(), "safeMode": !mini && !viewOnly && isService(), "off": !mini && !viewOnly, "game": !mini, "raw": !mini, "link": linkMbit(raw), "display": !viewOnly && displayPossible(), "vmon": vmonInfo(viewOnly), "noMonitor": !viewOnly && !realMonitor(), "remoteUpdate": h.SID == "" && !viewOnly, "padDriver": padDriver(), "fixed": s.fixed, "setpw": h.SID == "" && !viewOnly}); err != nil {
 		return
 	}
 	raw.SetDeadline(time.Time{})
@@ -662,6 +662,12 @@ func (s *Server) serveControl(c *frameConn, who *visitor, byPassword bool) error
 		case "restart":
 			r := map[string]any{"ev": "restart", "ok": true}
 			if err := s.restart(who, m.Safe); err != nil {
+				r["ok"], r["text"] = false, err.Error()
+			}
+			c.writeJSON(r)
+		case "shutdown":
+			r := map[string]any{"ev": "shutdown", "ok": true}
+			if err := s.shutdown(who); err != nil {
 				r["ok"], r["text"] = false, err.Error()
 			}
 			c.writeJSON(r)

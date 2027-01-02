@@ -234,6 +234,16 @@ func (s *Server) restart(v *visitor, safe bool) error {
 	return nil
 }
 
+// shutdown fährt den PC herunter.
+func (s *Server) shutdown(v *visitor) error {
+	n := v.name
+	if n == "" {
+		n = v.host
+	}
+	log.Printf("Herunterfahren gewünscht von %s", v.host)
+	return shutdownPC(n + " fährt diesen PC über RemoteLink herunter.")
+}
+
 func (g *grants) drop(id string) {
 	g.mu.Lock()
 	delete(g.m, id)

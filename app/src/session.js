@@ -61,9 +61,10 @@ class Session {
     if (!r.ok) { this.next = ''; store.setNext(this.conn.id, ''); throw new Error(r.text); } this.adopt(pw); this.weak = false;
   }
   // Chat, Sprechen, Zeigen und Neustart gibt es mit Windows-PCs ab 1.15
-  together() { const i = this.ctl && !this.ctl.sock.destroyed && this.ctl.info; return i && i.talk ? { cam: !!i.cam, rec: !!i.rec, rights: i.rights, safe: !!i.safeMode } : null; }
+  together() { const i = this.ctl && !this.ctl.sock.destroyed && this.ctl.info; return i && i.talk ? { cam: !!i.cam, rec: !!i.rec, rights: i.rights, safe: !!i.safeMode, off: !!i.off } : null; }
   tell(msg) { if (!this.together()) throw new Error('Die Verbindung ist gerade unterbrochen.'); this.ctl.send(msg); }
   async restart(safe) { const r = await this.order({ op: 'restart', safe }, 60000); if (!r.ok) throw new Error(r.text); }
+  async shutdown() { const r = await this.order({ op: 'shutdown' }, 60000); if (!r.ok) throw new Error(r.text); }
   // Aufnahme beider Geräte; holen und bringen kann nur diese Seite
   get duo() {
     if (!this.duoO) this.duoO = new Duo({ send: (rec) => this.tell({ op: 'rec', rec }), changed: (v) => this.emit('rec', v), move: (here, list, dir, tell) => new Promise((res, rej) => {

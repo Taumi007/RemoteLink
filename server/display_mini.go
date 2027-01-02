@@ -31,6 +31,7 @@ func installVmon() error               { return errors.New("nicht in der Miniver
 func linkMbit(net.Conn) int { return 0 }
 
 func endKey(bool, func())          {}
+func shutdownPC(string) error      { return errors.New("nicht in der Miniversion") }
 func restartPC(bool, string) error { return errors.New("nicht in der Miniversion") }
 func leaveSafeMode()               {}
 

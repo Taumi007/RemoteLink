@@ -163,6 +163,7 @@ func restartPC(safe bool, t string) error {
 	log.Printf("Neustart (abgesichert %v): %s", safe, t)
 	return nil
 }
+func shutdownPC(t string) error { log.Printf("Herunterfahren: %s", t); return nil }
 func launchApp(args ...string) error {
 	if args[0] == "--cast-source" {
 		return errors.New("nicht unterstützt")

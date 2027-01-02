@@ -63,6 +63,13 @@ func restartPC(safe bool, text string) error {
 	return nil
 }
 
+func shutdownPC(text string) error {
+	if err := run("shutdown.exe", "/s", "/f", "/t", "4", "/c", text); err != nil {
+		return errors.New("Windows hat das Herunterfahren abgelehnt: " + err.Error())
+	}
+	return nil
+}
+
 func enterSafeMode() error {
 	k, _, err := registry.CreateKey(registry.LOCAL_MACHINE, safeService, registry.SET_VALUE)
 	if err != nil {

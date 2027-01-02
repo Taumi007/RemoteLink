@@ -189,6 +189,10 @@ S('vmon', async ({ session: s, win }, on) => {
 });
 S('chat', ({ session: s }, t) => s.tell({ op: 'chat', text: String(t).slice(0, 2000) })); S('call', async ({ session: s }, on) => { if (on) await micOk(); s.tell({ op: 'call', on: !!on }); }); S('voice-open', ({ session: s, win }, id, kind) => { s.openTalk(win, String(id), kind === 'cam' ? 'cam' : 'voice'); });
 S('draw', ({ session: s }, d) => s.tell({ op: 'draw', draw: { monitor: String(d.monitor || '').slice(0, 64), kind: String(d.kind), n: d.n | 0, col: d.col | 0, keep: !!d.keep, pts: d.pts } }));
+S('shutdown', async ({ session: s, win }) => {
+  const r = await dialog.showMessageBox(win, { type: 'warning', message: 'Anderen PC herunterfahren?', detail: 'Nicht gespeicherte Arbeit geht dort verloren. Danach ist der PC aus. Von hier aus einschalten geht nur, wenn dort Wake-on-LAN eingerichtet ist, sonst muss ihn jemand vor Ort einschalten.', buttons: ['Herunterfahren', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true });
+  if (r.response !== 0) return false; await s.shutdown(); return true;
+});
 S('restart', async ({ session: s, win }, safe) => {
   const r = await dialog.showMessageBox(win, { type: 'warning', message: safe ? 'Anderen PC im abgesicherten Modus neu starten?' : 'Anderen PC neu starten?', detail: `Nicht gespeicherte Arbeit geht dort verloren. RemoteLink verbindet sich von selbst wieder, sobald der PC bereit ist.${safe ? '\n\nDer PC startet einmal im abgesicherten Modus mit Netzwerk, der Start danach ist wieder ein normaler. Ist der PC nur über WLAN oder ein VPN-Programm verbunden, kommt er so vielleicht nicht ins Netz. Dann hilft nur, ihn vor Ort neu zu starten.' : ''}`, buttons: ['Neu starten', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true });
   if (r.response !== 0) return false; await s.restart(!!safe); return true;
