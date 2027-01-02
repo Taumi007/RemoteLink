@@ -40,6 +40,17 @@ func TestVmonHold(t *testing.T) {
 	if !v.active() {
 		t.Fatal("der zweite schaut noch zu")
 	}
+	vmonWatch = 10 * time.Millisecond
+	if v.hold(2, dispMode{1920, 1080, 60}, true); true { // der Wächter räumt einen echten Monitor wieder weg
+		stray.Store(true)
+		go v.guard(v.turn)
+		for i := 0; i < 50 && stray.Load(); i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if stray.Load() {
+			t.Fatal("Wächter schläft")
+		}
+	}
 	v.free(2, true)
 	v.hold(3, m, true) // gleich wieder da
 	time.Sleep(100 * time.Millisecond)
@@ -56,6 +67,9 @@ func TestVmonHold(t *testing.T) {
 	}
 	if x, y := vmonFast(dispMode{3840, 1600, 75}), vmonFast(dispMode{1920, 1080, 144}); x.Hz != 150 || y.Hz != 144 {
 		t.Error(x, y)
+	}
+	if c := vmonConfig(m, dispMode{3440, 1440, 165}); !strings.Contains(c, "<refresh_rate>165<") {
+		t.Fatal(c)
 	}
 	if c := vmonConfig(m); !strings.Contains(c, "<width>3440</width><height>1440</height><refresh_rate>120<") {
 		t.Fatal(c)

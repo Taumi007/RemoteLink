@@ -63,6 +63,18 @@ func TestWindowsVmon(t *testing.T) {
 			}
 		}
 	}
+	// Ein echter Monitor kommt dazwischen, wie beim Start mancher Spiele
+	onDesktop(func() error {
+		r, _, _ := pSetDisplay.Call(0, 0, 0, 0, 0x80|0x4)
+		t.Logf("dazugeschaltet: %d", r)
+		return nil
+	})
+	t.Logf("Monitore %v", listMonitors())
+	time.Sleep(3 * time.Second)
+	if l := listMonitors(); len(l) != 1 || l[0].W != 3840 {
+		t.Errorf("nicht wieder allein: %v", l)
+	}
+	t.Logf("Vordergrund: %s, %d Auflösungen", frontInfo(), len(vmonSeen))
 	vmon.free(t, false)
 	time.Sleep(time.Second)
 	t.Logf("aus: Zustand %q, Monitore %v", vmonState(), listMonitors())

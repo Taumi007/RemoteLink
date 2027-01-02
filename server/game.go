@@ -62,9 +62,10 @@ type gameSource interface {
 	run(stop chan struct{}, gate func() bool, out func(gamePacket)) error
 	key()
 	setRate(kbit int)
-	hurry()        // das Gegenüber zeigt ein Bild erst, wenn das nächste kommt
-	behind() int   // so viele Bilder hält der Encoder zurück
-	composed() int // so viele Bilder hat der PC seit der letzten Frage gezeichnet, -1 = unbekannt
+	hurry()                  // das Gegenüber zeigt ein Bild erst, wenn das nächste kommt
+	sync(period, at float64) // Takt des Bildschirms in der App
+	behind() int             // so viele Bilder hält der Encoder zurück
+	composed() int           // so viele Bilder hat der PC seit der letzten Frage gezeichnet, -1 = unbekannt
 	close()
 }
 
@@ -380,6 +381,7 @@ func (g *gameSession) emit(i gameInfo, p gamePacket, first bool) {
 func (g *gameSession) report(stop chan struct{}) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	front, n := "", 0
 	for {
 		select {
 		case <-stop:
@@ -393,7 +395,10 @@ func (g *gameSession) report(stop chan struct{}) {
 			comp, lag = src.composed(), src.behind()
 		}
 		g.mu.Unlock()
-		g.json(map[string]any{"stat": map[string]any{"composed": comp, "lag": lag, "sent": g.sent.Swap(0), "bytes": g.bytes.Swap(0), "skips": g.skips.Swap(0), "kbit": rate, "top": top}})
+		if n++; n%3 == 1 && src != nil {
+			front = frontInfo()
+		}
+		g.json(map[string]any{"stat": map[string]any{"front": front, "composed": comp, "lag": lag, "sent": g.sent.Swap(0), "bytes": g.bytes.Swap(0), "skips": g.skips.Swap(0), "kbit": rate, "top": top}})
 	}
 }
 
@@ -463,10 +468,12 @@ func (g *gameSession) reader(may *rights) error {
 			continue
 		}
 		var m struct {
-			Op   string   `json:"op"`
-			T    float64  `json:"t"`
-			N    int      `json:"n"`
-			Wish gameWish `json:"wish"`
+			Op     string   `json:"op"`
+			T      float64  `json:"t"`
+			N      int      `json:"n"`
+			Period float64  `json:"period"`
+			At     float64  `json:"at"`
+			Wish   gameWish `json:"wish"`
 		}
 		if json.Unmarshal(b, &m) != nil {
 			continue
@@ -486,6 +493,12 @@ func (g *gameSession) reader(may *rights) error {
 			g.mu.Lock()
 			if g.src != nil {
 				g.src.hurry()
+			}
+			g.mu.Unlock()
+		case "beat": // wann der Bildschirm in der App Bilder braucht
+			g.mu.Lock()
+			if g.src != nil {
+				g.src.sync(m.Period, m.At)
 			}
 			g.mu.Unlock()
 		case "slow": // die App kommt mit dem Dekodieren nicht nach
@@ -542,6 +555,7 @@ func (g *gameSession) reader(may *rights) error {
 // ---- Aufnahme über den Prozessor: wenn die Grafikkarte nicht mitspielt ----
 
 type cpuGame struct {
+	pacer
 	cap  Capturer
 	enc  videoEncoder
 	i    gameInfo
@@ -617,7 +631,7 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 	if raw {
 		step /= 3 // öfter nachsehen, statt bis zu ein ganzes Bild zu verlieren; gesendet wird trotzdem höchstens mit der Bildrate
 	}
-	next := time.Now()
+	g.start(step)
 	first, still, misses := true, 0, 0
 	var prev []byte
 	for {
@@ -626,12 +640,10 @@ func (g *cpuGame) run(stop chan struct{}, gate func() bool, out func(gamePacket)
 			return nil
 		default:
 		}
-		if d := time.Until(next); d > 0 {
+		if d := time.Until(g.next); d > 0 {
 			time.Sleep(d)
 		}
-		if next = next.Add(step); time.Since(next) > 50*time.Millisecond {
-			next = time.Now()
-		}
+		g.advance(time.Now())
 		if raw && time.Since(last) < full*9/10 || !gate() {
 			continue
 		}

@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -96,6 +97,11 @@ func vmonOn(m dispMode) error {
 	fakeVmon, fakeModes["V"] = "on", m
 	return nil
 }
+
+// Im Test kommt mit stray ein echter Monitor dazwischen
+var stray atomic.Bool
+
+func vmonAlone(dispMode) (bool, error) { return stray.Swap(false), nil }
 func vmonOff() error {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()

@@ -231,6 +231,55 @@ func soloDisplay(id string) error {
 	return fmt.Errorf("Monitor %q nicht gefunden", id)
 }
 
+// vmonModes: je Auflösung der echten Monitore 60 Hz, die höchste Bildrate und die gerade benutzte
+func vmonModes() (out []dispMode) {
+	v, _ := vddName()
+	for _, mon := range listMonitors() {
+		if mon.ID == v {
+			continue
+		}
+		if c, err := currentMode(mon.ID); err == nil {
+			out = append(out, c)
+		}
+		top := map[[2]int]int{}
+		var keys [][2]int
+		for _, m := range listModes(mon.ID) {
+			if k := [2]int{m.W, m.H}; m.W >= 800 && m.H >= 600 {
+				if top[k] == 0 {
+					keys = append(keys, k)
+				}
+				top[k] = max(top[k], m.Hz)
+			}
+		}
+		for i := len(keys) - 1; i >= 0; i-- { // die großen zuerst
+			k := keys[i]
+			out = append(out, dispMode{k[0], k[1], min(top[k], 240)}, dispMode{k[0], k[1], 60})
+		}
+	}
+	return
+}
+
+var vmonSeen []dispMode // die echten sind schon aus, wenn sich nur die Auflösung ändert
+
+// vmonAlone schaltet andere Monitore wieder ab. fixed: es war einer an
+func vmonAlone(m dispMode) (fixed bool, err error) {
+	id, on := vddName()
+	if !on {
+		return false, nil
+	}
+	ps, _, err := activePaths()
+	if err != nil || len(ps) < 2 {
+		return false, nil
+	}
+	if err = onDesktop(func() error { return soloDisplay(id) }); err != nil {
+		return false, err
+	}
+	if c, e := currentMode(id); e != nil || c.Hz != vmonFast(m).Hz {
+		setMode(id, vmonFast(m))
+	}
+	return true, nil
+}
+
 func vmonOn(m dispMode) error {
 	switch vmonState() {
 	case "":
@@ -239,12 +288,14 @@ func vmonOn(m dispMode) error {
 		return errors.New("Der Treiber für den virtuellen Monitor fehlt.")
 	case "other":
 		return errors.New("Der Treiber für virtuelle Monitore ist dort schon von einem anderen Programm eingerichtet. RemoteLink lässt ihn in Ruhe; schalte ihn dort selbst ein.")
+	case "off":
+		vmonSeen = vmonModes()
 	case "on": // neue Auflösung: er liest sie beim Einschalten
 		if err := vddEnable(false); err != nil {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(vddDir(), "vdd_settings.xml"), []byte(vmonConfig(m)), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(vddDir(), "vdd_settings.xml"), []byte(vmonConfig(m, vmonSeen...)), 0o644); err != nil {
 		return err
 	}
 	if err := vddEnable(true); err != nil {

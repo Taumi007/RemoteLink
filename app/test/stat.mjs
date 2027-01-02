@@ -1,5 +1,5 @@
 // Auswertung der Analyse: Auswahl der besten Einstellung, Warnung bei knapper Leitung
-import assert from 'node:assert'; import { createRequire } from 'node:module'; import { advice, rate, tight, setting, rawNeed, inputSummary, hitches, hitchText, Load } from '../ui/gamestat.js';
+import assert from 'node:assert'; import { createRequire } from 'node:module'; import { advice, rate, tight, setting, rawNeed, inputSummary, hitches, hitchText, Load, Beat, uneven } from '../ui/gamestat.js';
 const { parseMac } = createRequire(import.meta.url)('../src/linkspeed.js');
 const gpu = { gpu: true, hw: true, fps: 300, ms: 4, dec: 400, bytes: 60000 }; const full = { w: 2560, h: 1440, full: true };
 const base = { hz: 120, mbit: 9000, links: { here: 10000, there: 10000 } }; const raw = (c, dec, show) => ({ ...full, codec: c, cpu: true, fps: dec, dec, ms: 2, show, bytes: 2560 * 1440 * (c === 4 ? 4 : 1.5) });
@@ -19,4 +19,10 @@ const s = inputSummary([{ way: 1, app: 1, back: 8, total: 10 }, { way: 1, app: 1
   // Messwerte eines echten PCs: H.264 war 0,6 ms schneller
   const real = (ms264) => [{ ...gpu, ...full, codec: 2, fps: 158, ms: 6.3, dec: 280 }, { ...gpu, ...full, codec: 2, kbit: 300000, fps: 159, ms: 6.3, dec: 275 }, { ...gpu, ...full, codec: 1, fps: 196, ms: ms264, dec: 239 }];
   b = advice({ ...base, hz: 75, cases: real(5.1) }); assert.equal(b.codec, 2); assert.equal(b.kbit, 300000); assert.equal(advice({ ...base, hz: 75, cases: real(2) }).codec, 1, 'deutlich schneller');
+} {
+  // Nachgestellt: Bildschirm mit 74,97 Hz, der PC schickt genau 75. Ohne Abgleich stockt es, mit Abgleich nicht
+  const P = 1000 / 74.97; const OFF = 5000; const run = (sync) => { const B = new Beat(); let next = 1000; let o = null; let k = 0; const q = []; let bad = 0; let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    for (let i = 1; i < 75 * 60; i++) { const r = i * P; while (next < r) { q.push([next + 11 + rnd() * 2, next]); let s = 1000 / 75; if (sync && o) { s = o.period; let e = ((next + s - (o.at + OFF)) % s + s) % s; if (e > s / 2) e -= s; s -= Math.max(-s / 30, Math.min(s / 30, e)); } next += s; }
+      while (q.length && q[0][0] < r) { const [t, m] = q.shift(); B.paint(t, m - OFF); o = B.order(75, t) || o; } B.raf(Math.round(r * 10) / 10); if (i > 600) { const j = B.judder(); bad = Math.max(bad, j.twice + j.lost); } } return bad; };
+  const a = run(false); const b2 = run(true); console.log('ohne Takt', JSON.stringify(a), 'mit', JSON.stringify(b2)); assert(a > 50 && b2 === 0, 'im Takt'); assert.match(uneven(165, 75), /150 Hz/); assert.equal(uneven(150, 75), ''); assert.equal(uneven(75, 75), '');
 } console.log('ok Auswertung der Analyse');

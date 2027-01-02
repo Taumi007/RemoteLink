@@ -14,6 +14,7 @@ import (
 func newGameSource(w gameWish, why string) (gameSource, error) { return newCPUGame(w, "nur im Test") }
 func benchEncoder(w gameWish, _ bool) benchResult              { return benchCPU(w) }
 func linkMbit(net.Conn) int                                    { n, _ := strconv.Atoi(os.Getenv("LINK")); return n }
+func frontInfo() string                                        { return "" }
 func monitorHz(string) int                                     { return 60 }
 func monitorSize(string) (int, int)                            { return 1280, 720 }
 func gameBoost() func()                                        { return func() {} }

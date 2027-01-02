@@ -272,6 +272,8 @@ func (p *gpuPipe) encode(key bool, wait time.Duration) ([]byte, bool, error) {
 // ---- Aufnahme ----
 
 type gpuGame struct {
+	pacer
+	mon string // gewünschter Monitor, leer: der Hauptmonitor
 	gpuPipe
 	i     gameInfo
 	dup   com
@@ -369,7 +371,8 @@ func (g *gpuGame) openDup(w gameWish) error {
 	if pCreateFactory.Find() != nil || pCreateDevice.Find() != nil {
 		return errors.New("DirectX 11 fehlt")
 	}
-	g.a = pickArea(ms, w.Monitor)
+	g.mon = w.Monitor
+	g.a = pickArea(ms, g.mon)
 	ad, out, err := findOutput(g.a.ID)
 	if err != nil {
 		return err
@@ -424,12 +427,13 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 		step = time.Second / time.Duration(g.i.FPS)
 	}
 	first, still, misses, frames := true, 0, 0, 0
-	next := time.Now()
+	g.start(step)
 	var past [16]struct { // Angaben zu den Bildern, die noch im Encoder stecken können
 		at, fed time.Time
 		wait    time.Duration
 		still   bool
 	}
+	seen := time.Now()
 	empty := 0 // vergebliche Versuche, das allererste Bild zu bekommen
 	for {
 		select {
@@ -443,7 +447,13 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 		if time.Since(g.desk.last) > 250*time.Millisecond && g.desk.follow(true) {
 			return errGameSize // Sperrbildschirm oder UAC: neu aufbauen
 		}
-		if d := time.Until(next); d > 0 {
+		if time.Since(seen) > time.Second { // Monitor weg oder ein anderer der Hauptmonitor: dorthin wechseln
+			seen = time.Now()
+			if ms := listMonitors(); len(ms) > 0 && pickArea(ms, g.mon) != g.a {
+				return errGameSize
+			}
+		}
+		if d := time.Until(g.next); d > 0 {
 			time.Sleep(d)
 		}
 		if !gate() {
@@ -476,9 +486,7 @@ func (g *gpuGame) loop(stop chan struct{}, gate func() bool, out func(gamePacket
 			still, g.dirty = 0, true
 		}
 		if step > 0 {
-			if next = next.Add(step); time.Since(next) > step {
-				next = time.Now()
-			}
+			g.advance(time.Now())
 		}
 		t := time.Now()
 		m := &past[g.enc.n%int64(len(past))]
