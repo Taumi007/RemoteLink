@@ -31,7 +31,9 @@ nav .brand { font-weight: 700; font-size: 16px; padding: 0 10px 14px; }
 nav button { text-align: left; background: none; border-color: transparent; padding: 8px 10px; }
 nav button:hover { background: var(--raise); } nav button[aria-current=page] { background: var(--raise); font-weight: 600; box-shadow: inset 3px 0 var(--acc); }
 nav .ver { margin-top: auto; padding: 0 10px; font-size: 12px; }
-main { overflow: auto; padding: 22px 26px 30px; } main > section { display: grid; gap: 18px; max-width: 860px; }
+main { overflow: auto; padding: 22px 26px 30px; } main > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; max-width: 860px; } main .box, main .list, main .box > *, main .f { min-width: 0; } main .box, main .list { grid-template-columns: minmax(0, 1fr); } main select, main input { max-width: 100%; }
+/* Nichts darf breiter sein als das Fenster: lange Zeilen umbrechen, Knöpfe rutschen darunter */
+main .box .row { flex-wrap: wrap; } #profs .item { flex-wrap: wrap; } #profs .item .grow { min-width: 220px; } #profs .item .sub { white-space: normal; }
 .list { display: grid; gap: 8px; }
 .item { display: flex; align-items: center; gap: 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 11px 13px; }
 .item:hover { border-color: var(--dim); } .item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
